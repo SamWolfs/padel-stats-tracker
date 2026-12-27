@@ -1,0 +1,281 @@
+/*
+ * Deterministic padel scoring and replay engine (ES2015 CommonJS).
+ * Mirrors src/c/scoring.c for exact watch <-> companion parity.
+ */
+
+var MAX_HISTORY = 512;
+var MAX_SETS = 5;
+
+var PointOutcome = {
+  ME_WINNER: 0,
+  PARTNER_WINNER: 1,
+  OPP_UE: 2,
+  ME_UE: 3,
+  PARTNER_UE: 4,
+  OPP_WINNER: 5,
+  COUNT: 6
+};
+
+var MatchFormat = {
+  BEST_OF_3: 0,
+  SUPER_TIEBREAK: 1,
+  OPEN_ENDED: 2
+};
+
+var DeuceRule = {
+  GOLDEN_POINT: 0,
+  ADVANTAGE: 1
+};
+
+var MatchStatus = {
+  COMPLETED: 0,
+  INCOMPLETE: 1,
+  OPEN_ENDED: 2
+};
+
+var PointMilestone = {
+  NONE: 0,
+  SET_WON: 1,
+  MATCH_WON: 2
+};
+
+function isOurTeamPoint(outcome) {
+  return outcome === PointOutcome.ME_WINNER ||
+    outcome === PointOutcome.PARTNER_WINNER ||
+    outcome === PointOutcome.OPP_UE;
+}
+
+function createEmptyState() {
+  var sets = [];
+  var i;
+  for (i = 0; i < MAX_SETS; i += 1) {
+    sets.push({ my_games: 0, opp_games: 0 });
+  }
+  return {
+    stats: [0, 0, 0, 0, 0, 0],
+    my_points: 0,
+    opp_points: 0,
+    is_tiebreak: false,
+    is_super_tiebreak: false,
+    is_complete: false,
+    our_team_won: false,
+    sets: sets,
+    current_set: 0
+  };
+}
+
+function copyStateInto(target, source) {
+  var i;
+  for (i = 0; i < PointOutcome.COUNT; i += 1) {
+    target.stats[i] = source.stats[i];
+  }
+  target.my_points = source.my_points;
+  target.opp_points = source.opp_points;
+  target.is_tiebreak = source.is_tiebreak;
+  target.is_super_tiebreak = source.is_super_tiebreak;
+  target.is_complete = source.is_complete;
+  target.our_team_won = source.our_team_won;
+  target.current_set = source.current_set;
+  for (i = 0; i < MAX_SETS; i += 1) {
+    target.sets[i].my_games = source.sets[i].my_games;
+    target.sets[i].opp_games = source.sets[i].opp_games;
+  }
+}
+
+function createMatchLog(format, deuceRule) {
+  return {
+    format: typeof format === 'number' ? format : MatchFormat.BEST_OF_3,
+    deuce_rule: typeof deuceRule === 'number' ? deuceRule : DeuceRule.GOLDEN_POINT,
+    history: []
+  };
+}
+
+function countSetsWon(state, completedSets) {
+  var mySets = 0;
+  var oppSets = 0;
+  var i;
+  for (i = 0; i < completedSets && i < MAX_SETS; i += 1) {
+    if (state.sets[i].my_games > state.sets[i].opp_games) {
+      mySets += 1;
+    } else if (state.sets[i].opp_games > state.sets[i].my_games) {
+      oppSets += 1;
+    }
+  }
+  return { mySets: mySets, oppSets: oppSets };
+}
+
+function finishSet(state, format) {
+  state.my_points = 0;
+  state.opp_points = 0;
+  state.is_tiebreak = false;
+  state.is_super_tiebreak = false;
+
+  var completedSets = state.current_set + 1;
+  var counts = countSetsWon(state, completedSets);
+
+  if (format === MatchFormat.BEST_OF_3) {
+    if (counts.mySets >= 2 || counts.oppSets >= 2) {
+      state.is_complete = true;
+      state.our_team_won = counts.mySets > counts.oppSets;
+      return PointMilestone.MATCH_WON;
+    }
+  }
+
+  if (state.current_set + 1 < MAX_SETS) {
+    state.current_set += 1;
+  }
+  return PointMilestone.SET_WON;
+}
+
+function awardGame(state, format, ourGame) {
+  var cur = state.sets[state.current_set];
+  if (ourGame) {
+    cur.my_games += 1;
+  } else {
+    cur.opp_games += 1;
+  }
+  state.my_points = 0;
+  state.opp_points = 0;
+
+  if ((cur.my_games >= 6 && cur.my_games >= cur.opp_games + 2) ||
+      (cur.opp_games >= 6 && cur.opp_games >= cur.my_games + 2)) {
+    return finishSet(state, format);
+  }
+
+  if (cur.my_games === 6 && cur.opp_games === 6) {
+    state.is_tiebreak = true;
+  }
+
+  return PointMilestone.NONE;
+}
+
+function applyTiebreakPoint(state, format, ourPoint) {
+  if (ourPoint) {
+    state.my_points += 1;
+  } else {
+    state.opp_points += 1;
+  }
+
+  if ((state.my_points >= 7 && state.my_points >= state.opp_points + 2) ||
+      (state.opp_points >= 7 && state.opp_points >= state.my_points + 2)) {
+    var cur = state.sets[state.current_set];
+    if (state.my_points > state.opp_points) {
+      cur.my_games += 1;
+    } else {
+      cur.opp_games += 1;
+    }
+    return finishSet(state, format);
+  }
+
+  return PointMilestone.NONE;
+}
+
+function applyOutcome(state, format, deuceRule, outcome) {
+  if (state.is_complete || outcome < 0 || outcome >= PointOutcome.COUNT) {
+    return PointMilestone.NONE;
+  }
+
+  state.stats[outcome] += 1;
+  var ourPoint = isOurTeamPoint(outcome);
+
+  if (state.is_tiebreak) {
+    return applyTiebreakPoint(state, format, ourPoint);
+  }
+
+  if (ourPoint) {
+    if (state.my_points >= 3) {
+      return awardGame(state, format, true);
+    }
+    state.my_points += 1;
+  } else {
+    if (state.opp_points >= 3) {
+      return awardGame(state, format, false);
+    }
+    state.opp_points += 1;
+  }
+
+  return PointMilestone.NONE;
+}
+
+function replay(log) {
+  var state = createEmptyState();
+  var i;
+  for (i = 0; i < log.history.length; i += 1) {
+    applyOutcome(state, log.format, log.deuce_rule, log.history[i]);
+  }
+  return state;
+}
+
+function recordPoint(log, state, outcome) {
+  if (state.is_complete || log.history.length >= MAX_HISTORY ||
+      outcome < 0 || outcome >= PointOutcome.COUNT) {
+    return { recorded: false, milestone: PointMilestone.NONE };
+  }
+  log.history.push(outcome);
+  var milestone = applyOutcome(state, log.format, log.deuce_rule, outcome);
+  return { recorded: true, milestone: milestone };
+}
+
+function undoPoint(log, state) {
+  if (log.history.length === 0) {
+    return false;
+  }
+  log.history.pop();
+  copyStateInto(state, replay(log));
+  return true;
+}
+
+function netDiffMe(state) {
+  return state.stats[PointOutcome.ME_WINNER] - state.stats[PointOutcome.ME_UE];
+}
+
+function netDiffPartner(state) {
+  return state.stats[PointOutcome.PARTNER_WINNER] - state.stats[PointOutcome.PARTNER_UE];
+}
+
+function netDiffTeam(state) {
+  return netDiffMe(state) + netDiffPartner(state);
+}
+
+function packHistory(outcomes) {
+  var bytes = [];
+  var i;
+  for (i = 0; i < outcomes.length; i += 2) {
+    var lo = outcomes[i] & 0x0F;
+    var hi = (i + 1 < outcomes.length) ? (outcomes[i + 1] & 0x0F) : 0;
+    bytes.push(lo | (hi << 4));
+  }
+  return bytes;
+}
+
+function unpackHistory(bytes, historyLen) {
+  var out = [];
+  var i;
+  for (i = 0; i < historyLen; i += 1) {
+    var b = bytes[i >> 1] || 0;
+    out.push((i & 1) === 0 ? (b & 0x0F) : ((b >> 4) & 0x0F));
+  }
+  return out;
+}
+
+module.exports = {
+  MAX_HISTORY: MAX_HISTORY,
+  MAX_SETS: MAX_SETS,
+  PointOutcome: PointOutcome,
+  MatchFormat: MatchFormat,
+  DeuceRule: DeuceRule,
+  MatchStatus: MatchStatus,
+  PointMilestone: PointMilestone,
+  isOurTeamPoint: isOurTeamPoint,
+  createEmptyState: createEmptyState,
+  copyStateInto: copyStateInto,
+  createMatchLog: createMatchLog,
+  replay: replay,
+  recordPoint: recordPoint,
+  undoPoint: undoPoint,
+  netDiffMe: netDiffMe,
+  netDiffPartner: netDiffPartner,
+  netDiffTeam: netDiffTeam,
+  packHistory: packHistory,
+  unpackHistory: unpackHistory
+};

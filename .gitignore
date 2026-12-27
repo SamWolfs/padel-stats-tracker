@@ -1,4 +1,6 @@
 .rumdl_cache/
+.lock-waf*
+.wafpickle*
 build/
 node_modules/
 *.pbw
