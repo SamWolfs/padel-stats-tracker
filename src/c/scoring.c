@@ -59,16 +59,26 @@ static PointMilestone finish_set(DerivedMatchState *state, MatchFormat format) {
   uint8_t opp_sets = 0;
   count_sets_won(state, completed_sets, &my_sets, &opp_sets);
 
-  if (format == FORMAT_BEST_OF_3) {
+  if (format == FORMAT_BEST_OF_3 || format == FORMAT_SUPER_TIEBREAK) {
     if (my_sets >= 2 || opp_sets >= 2) {
       state->is_complete = true;
       state->our_team_won = (my_sets > opp_sets);
       return MILESTONE_MATCH_WON;
     }
+    if (format == FORMAT_SUPER_TIEBREAK && my_sets == 1 && opp_sets == 1) {
+      if (state->current_set + 1 < MAX_SETS) {
+        state->current_set++;
+      }
+      state->is_super_tiebreak = true;
+      return MILESTONE_SET_WON;
+    }
   }
 
   if (state->current_set + 1 < MAX_SETS) {
     state->current_set++;
+  } else {
+    state->is_complete = true;
+    state->our_team_won = false;
   }
   return MILESTONE_SET_WON;
 }
@@ -117,9 +127,27 @@ static PointMilestone apply_tiebreak_point(DerivedMatchState *state, MatchFormat
   return MILESTONE_NONE;
 }
 
+static PointMilestone apply_super_tiebreak_point(DerivedMatchState *state, MatchFormat format,
+                                                 bool our_point) {
+  if (our_point) {
+    state->my_points++;
+  } else {
+    state->opp_points++;
+  }
+
+  if ((state->my_points >= 10 && state->my_points >= state->opp_points + 2) ||
+      (state->opp_points >= 10 && state->opp_points >= state->my_points + 2)) {
+    SetScore *cur = &state->sets[state->current_set];
+    cur->my_games = state->my_points;
+    cur->opp_games = state->opp_points;
+    return finish_set(state, format);
+  }
+
+  return MILESTONE_NONE;
+}
+
 static PointMilestone apply_outcome(DerivedMatchState *state, MatchFormat format,
                                     DeuceRule deuce_rule, PointOutcome outcome) {
-  (void)deuce_rule;
   if (state->is_complete || outcome >= OUTCOME_COUNT) {
     return MILESTONE_NONE;
   }
@@ -127,8 +155,49 @@ static PointMilestone apply_outcome(DerivedMatchState *state, MatchFormat format
   state->stats[outcome]++;
   bool our_point = scoring_is_our_team_point(outcome);
 
+  if (state->is_super_tiebreak) {
+    return apply_super_tiebreak_point(state, format, our_point);
+  }
+
   if (state->is_tiebreak) {
     return apply_tiebreak_point(state, format, our_point);
+  }
+
+  if (deuce_rule == DEUCE_ADVANTAGE) {
+    if (our_point) {
+      if (state->my_points == 4) {
+        return award_game(state, format, true);
+      }
+      if (state->opp_points == 4) {
+        state->opp_points = 3;
+        return MILESTONE_NONE;
+      }
+      if (state->my_points == 3) {
+        if (state->opp_points == 3) {
+          state->my_points = 4;
+          return MILESTONE_NONE;
+        }
+        return award_game(state, format, true);
+      }
+      state->my_points++;
+    } else {
+      if (state->opp_points == 4) {
+        return award_game(state, format, false);
+      }
+      if (state->my_points == 4) {
+        state->my_points = 3;
+        return MILESTONE_NONE;
+      }
+      if (state->opp_points == 3) {
+        if (state->my_points == 3) {
+          state->opp_points = 4;
+          return MILESTONE_NONE;
+        }
+        return award_game(state, format, false);
+      }
+      state->opp_points++;
+    }
+    return MILESTONE_NONE;
   }
 
   if (our_point) {
@@ -180,6 +249,28 @@ bool scoring_undo_point(ActiveMatchLog *log, DerivedMatchState *state) {
   set_packed_outcome(log, log->history_len, (PointOutcome)0);
   scoring_replay(log, state);
   return true;
+}
+
+bool scoring_apply_rule_defaults(ActiveMatchLog *log, DerivedMatchState *state,
+                                 MatchFormat default_format, DeuceRule default_deuce_rule) {
+  if (log->history_len > 0) {
+    return false;
+  }
+  log->format = default_format;
+  log->deuce_rule = default_deuce_rule;
+  scoring_replay(log, state);
+  return true;
+}
+
+MatchStatus scoring_get_match_status(const ActiveMatchLog *log, const DerivedMatchState *state) {
+  if (log->format == FORMAT_OPEN_ENDED) {
+    return STATUS_OPEN_ENDED;
+  }
+  return state->is_complete ? STATUS_COMPLETED : STATUS_INCOMPLETE;
+}
+
+bool scoring_is_at_capacity(const ActiveMatchLog *log) {
+  return log->history_len >= MAX_HISTORY;
 }
 
 int16_t scoring_net_diff_me(const DerivedMatchState *state) {

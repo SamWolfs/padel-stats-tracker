@@ -83,6 +83,16 @@ bool scoring_record_point(ActiveMatchLog *log, DerivedMatchState *state,
                           PointOutcome outcome, PointMilestone *milestone_out);
 bool scoring_undo_point(ActiveMatchLog *log, DerivedMatchState *state);
 
+/*
+ * Applies default Match Format / Deuce Rule immediately when history_len == 0.
+ * Returns true if applied immediately, false if locked for the active match.
+ */
+bool scoring_apply_rule_defaults(ActiveMatchLog *log, DerivedMatchState *state,
+                                 MatchFormat default_format, DeuceRule default_deuce_rule);
+
+MatchStatus scoring_get_match_status(const ActiveMatchLog *log, const DerivedMatchState *state);
+bool scoring_is_at_capacity(const ActiveMatchLog *log);
+
 int16_t scoring_net_diff_me(const DerivedMatchState *state);
 int16_t scoring_net_diff_partner(const DerivedMatchState *state);
 int16_t scoring_net_diff_team(const DerivedMatchState *state);

@@ -113,16 +113,26 @@ function finishSet(state, format) {
   var completedSets = state.current_set + 1;
   var counts = countSetsWon(state, completedSets);
 
-  if (format === MatchFormat.BEST_OF_3) {
+  if (format === MatchFormat.BEST_OF_3 || format === MatchFormat.SUPER_TIEBREAK) {
     if (counts.mySets >= 2 || counts.oppSets >= 2) {
       state.is_complete = true;
       state.our_team_won = counts.mySets > counts.oppSets;
       return PointMilestone.MATCH_WON;
     }
+    if (format === MatchFormat.SUPER_TIEBREAK && counts.mySets === 1 && counts.oppSets === 1) {
+      if (state.current_set + 1 < MAX_SETS) {
+        state.current_set += 1;
+      }
+      state.is_super_tiebreak = true;
+      return PointMilestone.SET_WON;
+    }
   }
 
   if (state.current_set + 1 < MAX_SETS) {
     state.current_set += 1;
+  } else {
+    state.is_complete = true;
+    state.our_team_won = false;
   }
   return PointMilestone.SET_WON;
 }
@@ -170,6 +180,24 @@ function applyTiebreakPoint(state, format, ourPoint) {
   return PointMilestone.NONE;
 }
 
+function applySuperTiebreakPoint(state, format, ourPoint) {
+  if (ourPoint) {
+    state.my_points += 1;
+  } else {
+    state.opp_points += 1;
+  }
+
+  if ((state.my_points >= 10 && state.my_points >= state.opp_points + 2) ||
+      (state.opp_points >= 10 && state.opp_points >= state.my_points + 2)) {
+    var cur = state.sets[state.current_set];
+    cur.my_games = state.my_points;
+    cur.opp_games = state.opp_points;
+    return finishSet(state, format);
+  }
+
+  return PointMilestone.NONE;
+}
+
 function applyOutcome(state, format, deuceRule, outcome) {
   if (state.is_complete || outcome < 0 || outcome >= PointOutcome.COUNT) {
     return PointMilestone.NONE;
@@ -178,8 +206,49 @@ function applyOutcome(state, format, deuceRule, outcome) {
   state.stats[outcome] += 1;
   var ourPoint = isOurTeamPoint(outcome);
 
+  if (state.is_super_tiebreak) {
+    return applySuperTiebreakPoint(state, format, ourPoint);
+  }
+
   if (state.is_tiebreak) {
     return applyTiebreakPoint(state, format, ourPoint);
+  }
+
+  if (deuceRule === DeuceRule.ADVANTAGE) {
+    if (ourPoint) {
+      if (state.my_points === 4) {
+        return awardGame(state, format, true);
+      }
+      if (state.opp_points === 4) {
+        state.opp_points = 3;
+        return PointMilestone.NONE;
+      }
+      if (state.my_points === 3) {
+        if (state.opp_points === 3) {
+          state.my_points = 4;
+          return PointMilestone.NONE;
+        }
+        return awardGame(state, format, true);
+      }
+      state.my_points += 1;
+    } else {
+      if (state.opp_points === 4) {
+        return awardGame(state, format, false);
+      }
+      if (state.my_points === 4) {
+        state.my_points = 3;
+        return PointMilestone.NONE;
+      }
+      if (state.opp_points === 3) {
+        if (state.my_points === 3) {
+          state.opp_points = 4;
+          return PointMilestone.NONE;
+        }
+        return awardGame(state, format, false);
+      }
+      state.opp_points += 1;
+    }
+    return PointMilestone.NONE;
   }
 
   if (ourPoint) {
@@ -223,6 +292,27 @@ function undoPoint(log, state) {
   log.history.pop();
   copyStateInto(state, replay(log));
   return true;
+}
+
+function applyRuleDefaults(log, state, defaultFormat, defaultDeuceRule) {
+  if (log.history.length > 0) {
+    return false;
+  }
+  log.format = defaultFormat;
+  log.deuce_rule = defaultDeuceRule;
+  copyStateInto(state, replay(log));
+  return true;
+}
+
+function getMatchStatus(log, state) {
+  if (log.format === MatchFormat.OPEN_ENDED) {
+    return MatchStatus.OPEN_ENDED;
+  }
+  return state.is_complete ? MatchStatus.COMPLETED : MatchStatus.INCOMPLETE;
+}
+
+function isAtCapacity(log) {
+  return log.history.length >= MAX_HISTORY;
 }
 
 function netDiffMe(state) {
@@ -273,6 +363,9 @@ module.exports = {
   replay: replay,
   recordPoint: recordPoint,
   undoPoint: undoPoint,
+  applyRuleDefaults: applyRuleDefaults,
+  getMatchStatus: getMatchStatus,
+  isAtCapacity: isAtCapacity,
   netDiffMe: netDiffMe,
   netDiffPartner: netDiffPartner,
   netDiffTeam: netDiffTeam,

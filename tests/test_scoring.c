@@ -432,6 +432,68 @@ int main(void) {
   }
 
   free(json);
-  printf("\nC golden vectors: %d passed, %d failed\n", passed, failed);
+
+  /* Rule locking, capacity check, and match status tests */
+  {
+    ActiveMatchLog log;
+    DerivedMatchState st;
+    scoring_log_init(&log, 42, 1700000000, FORMAT_BEST_OF_3, DEUCE_GOLDEN_POINT);
+    scoring_replay(&log, &st);
+
+    /* At history_len == 0, default rule changes apply immediately */
+    if (!scoring_apply_rule_defaults(&log, &st, FORMAT_SUPER_TIEBREAK, DEUCE_ADVANTAGE) ||
+        log.format != FORMAT_SUPER_TIEBREAK || log.deuce_rule != DEUCE_ADVANTAGE) {
+      fprintf(stderr, "FAIL rule_locking: expected immediate apply at history_len == 0\n");
+      failed++;
+    } else {
+      passed++;
+    }
+
+    /* Once a point is logged, rules lock for the active match */
+    scoring_record_point(&log, &st, OUTCOME_ME_WINNER, NULL);
+    if (scoring_apply_rule_defaults(&log, &st, FORMAT_OPEN_ENDED, DEUCE_GOLDEN_POINT) ||
+        log.format != FORMAT_SUPER_TIEBREAK || log.deuce_rule != DEUCE_ADVANTAGE) {
+      fprintf(stderr, "FAIL rule_locking: expected lock at history_len > 0\n");
+      failed++;
+    } else {
+      passed++;
+    }
+
+    /* MatchStatus derivation */
+    if (scoring_get_match_status(&log, &st) != STATUS_INCOMPLETE) {
+      fprintf(stderr, "FAIL match_status: expected STATUS_INCOMPLETE\n");
+      failed++;
+    } else {
+      passed++;
+    }
+
+    /* Undo back to 0-0 unlocks rule changes again */
+    scoring_undo_point(&log, &st);
+    if (!scoring_apply_rule_defaults(&log, &st, FORMAT_OPEN_ENDED, DEUCE_GOLDEN_POINT) ||
+        log.format != FORMAT_OPEN_ENDED ||
+        scoring_get_match_status(&log, &st) != STATUS_OPEN_ENDED) {
+      fprintf(stderr, "FAIL rule_locking: expected unlock after undo to 0-0 + OPEN_ENDED status\n");
+      failed++;
+    } else {
+      passed++;
+    }
+
+    /* Capacity helper */
+    if (scoring_is_at_capacity(&log)) {
+      fprintf(stderr, "FAIL capacity: expected false at 0 points\n");
+      failed++;
+    } else {
+      passed++;
+    }
+    log.history_len = MAX_HISTORY;
+    if (!scoring_is_at_capacity(&log)) {
+      fprintf(stderr, "FAIL capacity: expected true at MAX_HISTORY\n");
+      failed++;
+    } else {
+      passed++;
+    }
+  }
+
+  printf("\nC golden vectors & contract tests: %d passed, %d failed\n", passed, failed);
   return failed == 0 ? 0 : 1;
 }

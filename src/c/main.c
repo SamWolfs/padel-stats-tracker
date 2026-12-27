@@ -2,23 +2,18 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_state.h"
 #include "haptics.h"
 #include "input_guard.h"
 #include "scoring.h"
+#include "ui_format.h"
+#include "ui_menu.h"
+#include "ui_summary.h"
 
 #define MULTI_CLICK_TIMEOUT_MS 280U
 #define LONG_CLICK_DELAY_MS 500U
+#define SELECT_LONG_CLICK_DELAY_MS 800U
 #define HIGHLIGHT_DURATION_MS 1500U
-
-typedef enum {
-  GESTURE_UP_SINGLE = 0,
-  GESTURE_UP_DOUBLE = 1,
-  GESTURE_UP_LONG = 2,
-  GESTURE_DOWN_SINGLE = 3,
-  GESTURE_DOWN_DOUBLE = 4,
-  GESTURE_DOWN_LONG = 5,
-  GESTURE_COUNT = 6
-} ButtonGesture;
 
 static Window *s_main_window;
 static Layer *s_canvas_layer;
@@ -26,15 +21,20 @@ static Layer *s_canvas_layer;
 static ActiveMatchLog s_match_log;
 static DerivedMatchState s_match_state;
 static InputGuard s_input_guard;
-static bool s_haptics_enabled = true;
+static uint32_t s_match_counter = 1;
 
-static PointOutcome s_button_map[GESTURE_COUNT] = {
-  OUTCOME_ME_WINNER,
-  OUTCOME_PARTNER_WINNER,
-  OUTCOME_OPP_UE,
-  OUTCOME_ME_UE,
-  OUTCOME_PARTNER_UE,
-  OUTCOME_OPP_WINNER
+static WatchSettings s_settings = {
+  .default_format = FORMAT_BEST_OF_3,
+  .default_deuce_rule = DEUCE_GOLDEN_POINT,
+  .haptics_enabled = true,
+  .button_map = {
+    OUTCOME_ME_WINNER,
+    OUTCOME_PARTNER_WINNER,
+    OUTCOME_OPP_UE,
+    OUTCOME_ME_UE,
+    OUTCOME_PARTNER_UE,
+    OUTCOME_OPP_WINNER
+  }
 };
 
 static PointOutcome s_highlighted_outcome = OUTCOME_COUNT;
@@ -42,7 +42,10 @@ static AppTimer *s_highlight_timer = NULL;
 static AppTimer *s_cooldown_timer = NULL;
 static bool s_show_back_hint = false;
 static AppTimer *s_back_hint_timer = NULL;
-static char s_last_action[24] = "Ready";
+static bool s_show_cap_warning = false;
+static char s_last_action[28] = "Ready";
+
+static AppContext s_app_ctx;
 
 static const char *outcome_short_label(PointOutcome outcome) {
   switch (outcome) {
@@ -53,16 +56,6 @@ static const char *outcome_short_label(PointOutcome outcome) {
     case OUTCOME_PARTNER_UE: return "Ptr UE";
     case OUTCOME_OPP_WINNER: return "Opp W";
     default: return "";
-  }
-}
-
-static const char *point_label(uint8_t pts) {
-  switch (pts) {
-    case 0: return "0";
-    case 1: return "15";
-    case 2: return "30";
-    case 3: return "40";
-    default: return "AD";
   }
 }
 
@@ -114,17 +107,136 @@ static void back_hint_timer_callback(void *context) {
   request_redraw();
 }
 
+static void start_fresh_match(const char *footer_text) {
+  cancel_highlight_timer();
+  cancel_cooldown_timer();
+  cancel_back_hint_timer();
+  input_guard_init(&s_input_guard);
+  s_highlighted_outcome = OUTCOME_COUNT;
+  s_show_back_hint = false;
+  s_show_cap_warning = false;
+
+  s_match_counter++;
+  scoring_log_init(&s_match_log, s_match_counter, (uint32_t)time(NULL),
+                   s_settings.default_format, s_settings.default_deuce_rule);
+  scoring_replay(&s_match_log, &s_match_state);
+  snprintf(s_last_action, sizeof(s_last_action), "%s", footer_text);
+
+  ui_summary_pop_if_open();
+  ui_menu_pop_if_open();
+  request_redraw();
+
+  APP_LOG(APP_LOG_LEVEL_INFO, "match reset id=%u fmt=%d deuce=%d",
+          (unsigned)s_match_log.match_id,
+          (int)s_match_log.format,
+          (int)s_match_log.deuce_rule);
+}
+
+static void perform_undo(void) {
+  if (!scoring_undo_point(&s_match_log, &s_match_state)) {
+    /* Silent no-op at zero points */
+    return;
+  }
+
+  cancel_cooldown_timer();
+  input_guard_clear_point_cooldown(&s_input_guard);
+  cancel_highlight_timer();
+  s_highlighted_outcome = OUTCOME_COUNT;
+  s_show_cap_warning = false;
+  haptics_play_undo(s_settings.haptics_enabled);
+
+  if (s_match_log.history_len == 0) {
+    snprintf(s_last_action, sizeof(s_last_action), "Ready");
+  } else {
+    snprintf(s_last_action, sizeof(s_last_action), "Last: Undo");
+  }
+
+  APP_LOG(APP_LOG_LEVEL_INFO,
+          "undo len=%u set=%u games=%u-%u pts=%u-%u tb=%d stb=%d complete=%d",
+          (unsigned)s_match_log.history_len,
+          (unsigned)s_match_state.current_set,
+          (unsigned)s_match_state.sets[s_match_state.current_set].my_games,
+          (unsigned)s_match_state.sets[s_match_state.current_set].opp_games,
+          (unsigned)s_match_state.my_points,
+          (unsigned)s_match_state.opp_points,
+          (int)s_match_state.is_tiebreak,
+          (int)s_match_state.is_super_tiebreak,
+          (int)s_match_state.is_complete);
+
+  request_redraw();
+}
+
+static uint8_t get_pending_sync_count(void) {
+  /* Hook for flash sync queue (#4) */
+  return 0;
+}
+
+static void on_undo_match_point(void) {
+  perform_undo();
+}
+
+static void on_save_and_new_match(void) {
+  MatchStatus status = scoring_get_match_status(&s_match_log, &s_match_state);
+  APP_LOG(APP_LOG_LEVEL_INFO, "save_and_new_match id=%u status=%d len=%u",
+          (unsigned)s_match_log.match_id, (int)status, (unsigned)s_match_log.history_len);
+  start_fresh_match("New Match");
+}
+
+static void on_finish_and_save(void) {
+  if (s_match_log.history_len == 0) {
+    return;
+  }
+  MatchStatus status = scoring_get_match_status(&s_match_log, &s_match_state);
+  APP_LOG(APP_LOG_LEVEL_INFO, "finish_and_save id=%u status=%d len=%u",
+          (unsigned)s_match_log.match_id, (int)status, (unsigned)s_match_log.history_len);
+  start_fresh_match("Match Saved");
+}
+
+static void on_discard_and_reset(void) {
+  APP_LOG(APP_LOG_LEVEL_INFO, "discard_and_reset id=%u len=%u",
+          (unsigned)s_match_log.match_id, (unsigned)s_match_log.history_len);
+  start_fresh_match("Match Reset");
+}
+
+static void on_settings_changed(void) {
+  bool applied = scoring_apply_rule_defaults(&s_match_log, &s_match_state,
+                                             s_settings.default_format,
+                                             s_settings.default_deuce_rule);
+  APP_LOG(APP_LOG_LEVEL_INFO, "settings_changed applied_now=%d", (int)applied);
+  request_redraw();
+}
+
+static void on_sync_now(void) {
+  /* Hook for AppMessage sync trigger (#4/#5) */
+  APP_LOG(APP_LOG_LEVEL_INFO, "sync_now requested pending=%u",
+          (unsigned)get_pending_sync_count());
+}
+
 static void handle_point_gesture(ButtonGesture gesture) {
   if (!input_guard_allow_point(&s_input_guard)) {
     APP_LOG(APP_LOG_LEVEL_INFO, "cooldown suppressed gesture=%d", (int)gesture);
     return;
   }
 
-  PointOutcome outcome = s_button_map[gesture];
+  if (s_match_state.is_complete) {
+    APP_LOG(APP_LOG_LEVEL_INFO, "point rejected match_complete=1 len=%u",
+            (unsigned)s_match_log.history_len);
+    return;
+  }
+
+  if (scoring_is_at_capacity(&s_match_log)) {
+    s_show_cap_warning = true;
+    snprintf(s_last_action, sizeof(s_last_action), "512-pt cap!");
+    haptics_play_warning(s_settings.haptics_enabled);
+    APP_LOG(APP_LOG_LEVEL_INFO, "cap_warning rejected history_len=%u",
+            (unsigned)s_match_log.history_len);
+    request_redraw();
+    return;
+  }
+
+  PointOutcome outcome = s_settings.button_map[gesture];
   PointMilestone milestone = MILESTONE_NONE;
   if (!scoring_record_point(&s_match_log, &s_match_state, outcome, &milestone)) {
-    APP_LOG(APP_LOG_LEVEL_INFO, "point rejected complete=%d len=%u",
-            (int)s_match_state.is_complete, (unsigned)s_match_log.history_len);
     return;
   }
 
@@ -132,15 +244,22 @@ static void handle_point_gesture(ButtonGesture gesture) {
   cancel_cooldown_timer();
   s_cooldown_timer = app_timer_register(POINT_COOLDOWN_MS, cooldown_timer_callback, NULL);
 
-  haptics_play_outcome(outcome, milestone, s_haptics_enabled);
+  haptics_play_outcome(outcome, milestone, s_settings.haptics_enabled);
 
   s_highlighted_outcome = outcome;
   cancel_highlight_timer();
   s_highlight_timer = app_timer_register(HIGHLIGHT_DURATION_MS, highlight_timer_callback, NULL);
 
-  if (milestone == MILESTONE_MATCH_WON) {
-    snprintf(s_last_action, sizeof(s_last_action), "%s",
-             s_match_state.our_team_won ? "Match Won!" : "Match Lost");
+  if (scoring_is_at_capacity(&s_match_log) && !s_match_state.is_complete) {
+    s_show_cap_warning = true;
+    snprintf(s_last_action, sizeof(s_last_action), "512-pt cap!");
+  } else if (s_match_state.is_complete) {
+    if (s_match_log.format == FORMAT_OPEN_ENDED) {
+      snprintf(s_last_action, sizeof(s_last_action), "5 Sets Done");
+    } else {
+      snprintf(s_last_action, sizeof(s_last_action), "%s",
+               s_match_state.our_team_won ? "Match Won!" : "Match Lost");
+    }
   } else if (milestone == MILESTONE_SET_WON) {
     snprintf(s_last_action, sizeof(s_last_action), "Set! %s", outcome_short_label(outcome));
   } else {
@@ -148,7 +267,7 @@ static void handle_point_gesture(ButtonGesture gesture) {
   }
 
   APP_LOG(APP_LOG_LEVEL_INFO,
-          "point outcome=%s len=%u set=%u games=%u-%u pts=%u-%u tb=%d complete=%d",
+          "point outcome=%s len=%u set=%u games=%u-%u pts=%u-%u tb=%d stb=%d complete=%d",
           outcome_short_label(outcome),
           (unsigned)s_match_log.history_len,
           (unsigned)s_match_state.current_set,
@@ -157,9 +276,14 @@ static void handle_point_gesture(ButtonGesture gesture) {
           (unsigned)s_match_state.my_points,
           (unsigned)s_match_state.opp_points,
           (int)s_match_state.is_tiebreak,
+          (int)s_match_state.is_super_tiebreak,
           (int)s_match_state.is_complete);
 
   request_redraw();
+
+  if (s_match_state.is_complete) {
+    ui_summary_push(&s_app_ctx, true);
+  }
 }
 
 static void up_multi_click_handler(ClickRecognizerRef recognizer, void *context) {
@@ -189,35 +313,14 @@ static void down_long_click_handler(ClickRecognizerRef recognizer, void *context
 static void select_single_click_handler(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
-  if (!scoring_undo_point(&s_match_log, &s_match_state)) {
-    /* Silent no-op at zero points */
-    return;
-  }
+  perform_undo();
+}
 
-  cancel_cooldown_timer();
-  input_guard_clear_point_cooldown(&s_input_guard);
-  cancel_highlight_timer();
-  s_highlighted_outcome = OUTCOME_COUNT;
-  haptics_play_undo(s_haptics_enabled);
-
-  if (s_match_log.history_len == 0) {
-    snprintf(s_last_action, sizeof(s_last_action), "Ready");
-  } else {
-    snprintf(s_last_action, sizeof(s_last_action), "Last: Undo");
-  }
-
-  APP_LOG(APP_LOG_LEVEL_INFO,
-          "undo len=%u set=%u games=%u-%u pts=%u-%u tb=%d complete=%d",
-          (unsigned)s_match_log.history_len,
-          (unsigned)s_match_state.current_set,
-          (unsigned)s_match_state.sets[s_match_state.current_set].my_games,
-          (unsigned)s_match_state.sets[s_match_state.current_set].opp_games,
-          (unsigned)s_match_state.my_points,
-          (unsigned)s_match_state.opp_points,
-          (int)s_match_state.is_tiebreak,
-          (int)s_match_state.is_complete);
-
-  request_redraw();
+static void select_long_click_handler(ClickRecognizerRef recognizer, void *context) {
+  (void)recognizer;
+  (void)context;
+  APP_LOG(APP_LOG_LEVEL_INFO, "select long-press: opening Match Menu");
+  ui_menu_push(&s_app_ctx);
 }
 
 static void back_single_click_handler(ClickRecognizerRef recognizer, void *context) {
@@ -251,23 +354,10 @@ static void click_config_provider(void *context) {
   window_long_click_subscribe(BUTTON_ID_DOWN, LONG_CLICK_DELAY_MS, down_long_click_handler, NULL);
 
   window_single_click_subscribe(BUTTON_ID_SELECT, select_single_click_handler);
-  window_single_click_subscribe(BUTTON_ID_BACK, back_single_click_handler);
-}
+  window_long_click_subscribe(BUTTON_ID_SELECT, SELECT_LONG_CLICK_DELAY_MS,
+                              select_long_click_handler, NULL);
 
-static void format_set_scores(char *buf, size_t buf_size) {
-  buf[0] = '\0';
-  size_t pos = 0;
-  uint8_t last_set = s_match_state.current_set;
-  for (uint8_t i = 0; i <= last_set && i < MAX_SETS; i++) {
-    int written = snprintf(buf + pos, buf_size - pos, "%s%u-%u",
-                           i > 0 ? "  " : "",
-                           (unsigned)s_match_state.sets[i].my_games,
-                           (unsigned)s_match_state.sets[i].opp_games);
-    if (written <= 0 || (size_t)written >= buf_size - pos) {
-      break;
-    }
-    pos += (size_t)written;
-  }
+  window_single_click_subscribe(BUTTON_ID_BACK, back_single_click_handler);
 }
 
 static void draw_stat_cell(GContext *ctx, GRect cell, const char *label, uint16_t count,
@@ -287,15 +377,19 @@ static void draw_stat_cell(GContext *ctx, GRect cell, const char *label, uint16_
 
   char count_buf[8];
   snprintf(count_buf, sizeof(count_buf), "%02u", (unsigned)count);
+  bool three_digits = count >= 100;
+  GFont active_count_font = three_digits ? label_font : count_font;
+  int16_t count_y = three_digits ? (cell.origin.y + 5) : (cell.origin.y + 1);
+  int16_t count_w = three_digits ? 36 : 29;
 
   graphics_context_set_text_color(ctx, label_color);
   graphics_draw_text(ctx, label, label_font,
-                     GRect(cell.origin.x + 5, cell.origin.y + 5, cell.size.w - 34, cell.size.h - 4),
+                     GRect(cell.origin.x + 5, cell.origin.y + 5, cell.size.w - count_w - 7, cell.size.h - 4),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   graphics_context_set_text_color(ctx, count_color);
-  graphics_draw_text(ctx, count_buf, count_font,
-                     GRect(cell.origin.x + cell.size.w - 34, cell.origin.y + 1, 29, cell.size.h - 2),
+  graphics_draw_text(ctx, count_buf, active_count_font,
+                     GRect(cell.origin.x + cell.size.w - count_w - 4, count_y, count_w, cell.size.h - 2),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 }
 
@@ -309,46 +403,68 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
-  /* Scoreboard Row 1: Set scores + [GP] badge */
+  /* Scoreboard Row 1: Set scores + active Deuce Rule badge + optional unsynced dot */
   int16_t row1_h = 24;
-  int16_t badge_w = 34;
+  int16_t badge_w = 30;
   int16_t badge_h = 18;
+  uint8_t pending_sync = get_pending_sync_count();
+  int16_t dot_space = pending_sync > 0 ? 12 : 0;
+
   char sets_buf[40];
-  format_set_scores(sets_buf, sizeof(sets_buf));
+  ui_format_set_scores(&s_match_state, sets_buf, sizeof(sets_buf));
 
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, sets_buf, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(6, 2, w - badge_w - 14, row1_h),
+                     GRect(6, 2, w - badge_w - dot_space - 14, row1_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  GRect badge_rect = GRect(w - badge_w - 5, 5, badge_w, badge_h);
-  graphics_context_set_fill_color(ctx, GColorYellow);
+  GRect badge_rect = GRect(w - badge_w - dot_space - 5, 5, badge_w, badge_h);
+  GColor badge_bg = (s_match_log.deuce_rule == DEUCE_ADVANTAGE)
+                        ? GColorCyan
+                        : GColorYellow;
+  graphics_context_set_fill_color(ctx, badge_bg);
   graphics_fill_rect(ctx, badge_rect, 3, GCornersAll);
   graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, "GP", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+  graphics_draw_text(ctx, ui_format_deuce_badge(s_match_log.deuce_rule),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                      GRect(badge_rect.origin.x, badge_rect.origin.y - 1, badge_w, badge_h + 2),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
-  /* Scoreboard Row 2: Large Game / Tiebreak / Match Complete score */
+  if (pending_sync > 0) {
+    graphics_context_set_fill_color(ctx, GColorOrange);
+    graphics_fill_circle(ctx, GPoint(w - 8, 14), 4);
+  }
+
+  /* Scoreboard Row 2: Large Game / Advantage / Tiebreak / Super-Tiebreak / Match Complete */
   int16_t scoreboard_h = 70;
   char score_buf[24];
+  ui_format_score_line(&s_match_log, &s_match_state, score_buf, sizeof(score_buf));
+
   if (s_match_state.is_complete) {
-    snprintf(score_buf, sizeof(score_buf), "%s",
-             s_match_state.our_team_won ? "MATCH WON" : "MATCH LOST");
-    graphics_context_set_text_color(ctx, s_match_state.our_team_won ? GColorMintGreen : GColorSunsetOrange);
+    GColor color = GColorYellow;
+    if (s_match_log.format != FORMAT_OPEN_ENDED) {
+      color = s_match_state.our_team_won ? GColorMintGreen : GColorSunsetOrange;
+    }
+    graphics_context_set_text_color(ctx, color);
     graphics_draw_text(ctx, score_buf, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
                        GRect(4, 30, w - 8, 34),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  } else if (s_match_state.is_super_tiebreak) {
+    graphics_context_set_text_color(ctx, GColorCyan);
+    graphics_draw_text(ctx, score_buf, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
+                       GRect(4, 28, w - 8, 38),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   } else if (s_match_state.is_tiebreak) {
-    snprintf(score_buf, sizeof(score_buf), "TB %u - %u",
-             (unsigned)s_match_state.my_points, (unsigned)s_match_state.opp_points);
     graphics_context_set_text_color(ctx, GColorYellow);
     graphics_draw_text(ctx, score_buf, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
                        GRect(4, 28, w - 8, 38),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  } else if (s_match_state.my_points >= 4 || s_match_state.opp_points >= 4) {
+    graphics_context_set_text_color(ctx, GColorCyan);
+    graphics_draw_text(ctx, score_buf, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
+                       GRect(4, 28, w - 8, 38),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   } else {
-    snprintf(score_buf, sizeof(score_buf), "%s - %s",
-             point_label(s_match_state.my_points), point_label(s_match_state.opp_points));
     graphics_context_set_text_color(ctx, GColorWhite);
     graphics_draw_text(ctx, score_buf, fonts_get_system_font(FONT_KEY_BITHAM_30_BLACK),
                        GRect(4, 26, w - 8, 40),
@@ -412,15 +528,22 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     graphics_draw_text(ctx, "2x BACK to exit", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(4, footer_y + 4, w - 8, footer_h - 4),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  } else if (s_show_cap_warning || scoring_is_at_capacity(&s_match_log)) {
+    graphics_context_set_fill_color(ctx, GColorSunsetOrange);
+    graphics_fill_rect(ctx, GRect(0, footer_y + 1, w, footer_h - 1), 0, GCornerNone);
+    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_draw_text(ctx, "512-PT CAP! Undo/Menu", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(4, footer_y + 4, w - 8, footer_h - 4),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   } else {
     graphics_context_set_text_color(ctx, GColorWhite);
     graphics_draw_text(ctx, s_last_action, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                       GRect(6, footer_y + 4, w - 76, footer_h - 4),
+                       GRect(6, footer_y + 4, w - 82, footer_h - 4),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
     graphics_context_set_text_color(ctx, GColorLightGray);
-    graphics_draw_text(ctx, "SEL:Undo", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(w - 68, footer_y + 4, 62, footer_h - 4),
+    graphics_draw_text(ctx, "Hold:Menu", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(w - 74, footer_y + 4, 68, footer_h - 4),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
   }
 }
@@ -432,6 +555,11 @@ static void main_window_load(Window *window) {
   s_canvas_layer = layer_create(bounds);
   layer_set_update_proc(s_canvas_layer, canvas_update_proc);
   layer_add_child(window_layer, s_canvas_layer);
+}
+
+static void main_window_appear(Window *window) {
+  (void)window;
+  request_redraw();
 }
 
 static void main_window_unload(Window *window) {
@@ -446,16 +574,30 @@ static void main_window_unload(Window *window) {
 }
 
 static void init(void) {
-  scoring_log_init(&s_match_log, 1, (uint32_t)time(NULL),
-                   FORMAT_BEST_OF_3, DEUCE_GOLDEN_POINT);
+  scoring_log_init(&s_match_log, s_match_counter, (uint32_t)time(NULL),
+                   s_settings.default_format, s_settings.default_deuce_rule);
   scoring_replay(&s_match_log, &s_match_state);
   input_guard_init(&s_input_guard);
+
+  s_app_ctx = (AppContext) {
+    .match_log = &s_match_log,
+    .match_state = &s_match_state,
+    .settings = &s_settings,
+    .get_pending_sync_count = get_pending_sync_count,
+    .on_undo_match_point = on_undo_match_point,
+    .on_save_and_new_match = on_save_and_new_match,
+    .on_finish_and_save = on_finish_and_save,
+    .on_discard_and_reset = on_discard_and_reset,
+    .on_settings_changed = on_settings_changed,
+    .on_sync_now = on_sync_now
+  };
 
   s_main_window = window_create();
   window_set_background_color(s_main_window, GColorBlack);
   window_set_click_config_provider(s_main_window, click_config_provider);
   window_set_window_handlers(s_main_window, (WindowHandlers) {
     .load = main_window_load,
+    .appear = main_window_appear,
     .unload = main_window_unload
   });
   window_stack_push(s_main_window, true);

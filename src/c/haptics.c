@@ -11,6 +11,7 @@ static const uint32_t k_pat_me_ue[] = { 200 };
 static const uint32_t k_pat_partner_ue[] = { 150, 60, 150 };
 static const uint32_t k_pat_opp_winner[] = { 220, 60, 120 };
 static const uint32_t k_pat_undo[] = { 30, 35, 30, 35, 30 };
+static const uint32_t k_pat_warning[] = { 120, 60, 120, 60, 120 };
 
 /* Subtle double-tap celebratory pulse appended after a point haptic (pause, tap, pause, tap). */
 static const uint32_t k_pat_set_milestone[] = { 120, 45, 50, 45 };
@@ -76,6 +77,11 @@ size_t haptics_build_undo_pattern(uint32_t *out_segments, size_t max_segments) {
                          k_pat_undo, sizeof(k_pat_undo) / sizeof(k_pat_undo[0]));
 }
 
+size_t haptics_build_warning_pattern(uint32_t *out_segments, size_t max_segments) {
+  return append_segments(out_segments, 0, max_segments,
+                         k_pat_warning, sizeof(k_pat_warning) / sizeof(k_pat_warning[0]));
+}
+
 #ifdef PBL_SDK_3
 static uint32_t s_vibe_segments[HAPTICS_MAX_SEGMENTS];
 
@@ -93,6 +99,13 @@ static void play_segments(size_t count) {
 
 void haptics_play_outcome(PointOutcome outcome, PointMilestone milestone, bool enabled) {
   if (!enabled) {
+#ifdef PBL_SDK_3
+    APP_LOG(APP_LOG_LEVEL_INFO, "haptic silenced type=outcome outcome=%d milestone=%d",
+            (int)outcome, (int)milestone);
+#else
+    (void)outcome;
+    (void)milestone;
+#endif
     return;
   }
 #ifdef PBL_SDK_3
@@ -109,11 +122,28 @@ void haptics_play_outcome(PointOutcome outcome, PointMilestone milestone, bool e
 
 void haptics_play_undo(bool enabled) {
   if (!enabled) {
+#ifdef PBL_SDK_3
+    APP_LOG(APP_LOG_LEVEL_INFO, "haptic silenced type=undo");
+#endif
     return;
   }
 #ifdef PBL_SDK_3
   size_t len = haptics_build_undo_pattern(s_vibe_segments, HAPTICS_MAX_SEGMENTS);
   APP_LOG(APP_LOG_LEVEL_INFO, "haptic undo segs=%u", (unsigned)len);
+  play_segments(len);
+#endif
+}
+
+void haptics_play_warning(bool enabled) {
+  if (!enabled) {
+#ifdef PBL_SDK_3
+    APP_LOG(APP_LOG_LEVEL_INFO, "haptic silenced type=warning");
+#endif
+    return;
+  }
+#ifdef PBL_SDK_3
+  size_t len = haptics_build_warning_pattern(s_vibe_segments, HAPTICS_MAX_SEGMENTS);
+  APP_LOG(APP_LOG_LEVEL_INFO, "haptic warning segs=%u", (unsigned)len);
   play_segments(len);
 #endif
 }

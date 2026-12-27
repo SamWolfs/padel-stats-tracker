@@ -53,6 +53,15 @@ int main(void) {
   assert(len == 7);
   assert(buf[0] == 45 && buf[1] == 50 && buf[2] == 45);
 
-  printf("PASS test_haptics (all 7 patterns + Set/Match milestones)\n");
+  const uint32_t exp_warning[] = { 120, 60, 120, 60, 120 };
+  len = haptics_build_warning_pattern(buf, HAPTICS_MAX_SEGMENTS);
+  assert_pattern(buf, len, exp_warning, 5);
+
+  /* Silenced calls are clean no-ops */
+  haptics_play_outcome(OUTCOME_ME_WINNER, MILESTONE_MATCH_WON, false);
+  haptics_play_undo(false);
+  haptics_play_warning(false);
+
+  printf("PASS test_haptics (all 8 patterns + Set/Match milestones + mute)\n");
   return 0;
 }

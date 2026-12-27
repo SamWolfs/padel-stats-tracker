@@ -95,3 +95,50 @@ for (const vector of vectors) {
     assertMatchesExpected(log, replayed, vector.expected);
   });
 }
+
+test('rule locking applies at 0-0 and locks once points are logged', () => {
+  const log = scoring.createMatchLog(
+    scoring.MatchFormat.BEST_OF_3,
+    scoring.DeuceRule.GOLDEN_POINT
+  );
+  const state = scoring.replay(log);
+
+  assert.equal(
+    scoring.applyRuleDefaults(
+      log,
+      state,
+      scoring.MatchFormat.SUPER_TIEBREAK,
+      scoring.DeuceRule.ADVANTAGE
+    ),
+    true
+  );
+  assert.equal(log.format, scoring.MatchFormat.SUPER_TIEBREAK);
+  assert.equal(log.deuce_rule, scoring.DeuceRule.ADVANTAGE);
+
+  scoring.recordPoint(log, state, scoring.PointOutcome.ME_WINNER);
+  assert.equal(
+    scoring.applyRuleDefaults(
+      log,
+      state,
+      scoring.MatchFormat.OPEN_ENDED,
+      scoring.DeuceRule.GOLDEN_POINT
+    ),
+    false
+  );
+  assert.equal(log.format, scoring.MatchFormat.SUPER_TIEBREAK);
+  assert.equal(log.deuce_rule, scoring.DeuceRule.ADVANTAGE);
+  assert.equal(scoring.getMatchStatus(log, state), scoring.MatchStatus.INCOMPLETE);
+
+  scoring.undoPoint(log, state);
+  assert.equal(
+    scoring.applyRuleDefaults(
+      log,
+      state,
+      scoring.MatchFormat.OPEN_ENDED,
+      scoring.DeuceRule.GOLDEN_POINT
+    ),
+    true
+  );
+  assert.equal(scoring.getMatchStatus(log, state), scoring.MatchStatus.OPEN_ENDED);
+  assert.equal(scoring.isAtCapacity(log), false);
+});
