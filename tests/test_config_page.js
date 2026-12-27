@@ -1,0 +1,1282 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const scoring = require('../src/pkjs/scoring');
+const matchStoreMod = require('../src/pkjs/match_store');
+const settingsStoreMod = require('../src/pkjs/settings_store');
+const syncHandlerMod = require('../src/pkjs/sync_handler');
+
+const CONFIG_HTML_PATH = path.join(__dirname, '..', 'config.html');
+
+function createMockStorage() {
+  const map = new Map();
+  return {
+    getItem(k) { return map.has(String(k)) ? map.get(String(k)) : null; },
+    setItem(k, v) { map.set(String(k), String(v)); },
+    removeItem(k) { map.delete(String(k)); },
+    clear() { map.clear(); }
+  };
+}
+
+function createFakeElement(id, tagName) {
+  const listeners = {};
+  const classSet = new Set();
+  const attrs = {};
+  return {
+    id,
+    tagName: (tagName || 'DIV').toUpperCase(),
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    files: [],
+    style: {},
+    dataset: {},
+    href: '',
+    download: '',
+    selected: false,
+    classList: {
+      add(...cls) { cls.forEach((c) => classSet.add(c)); },
+      remove(...cls) { cls.forEach((c) => classSet.delete(c)); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classSet.has(c)) classSet.delete(c);
+          else classSet.add(c);
+        } else if (force) {
+          classSet.add(c);
+        } else {
+          classSet.delete(c);
+        }
+      },
+      contains(c) { return classSet.has(c); }
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k] !== undefined ? attrs[k] : null; },
+    focus() {},
+    select() { this.selected = true; },
+    setSelectionRange() {},
+    addEventListener(type, fn) {
+      if (!listeners[type]) listeners[type] = [];
+      listeners[type].push(fn);
+    },
+    dispatchEvent(event) {
+      const fns = listeners[event.type] || [];
+      fns.forEach((fn) => fn(event));
+    },
+    click() {
+      this.dispatchEvent({ type: 'click', target: this, preventDefault() {} });
+    },
+    submit() {
+      this.dispatchEvent({ type: 'submit', target: this, preventDefault() {} });
+    },
+    change(newValue) {
+      this.value = newValue;
+      this.dispatchEvent({ type: 'change', target: this, preventDefault() {} });
+    }
+  };
+}
+
+function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
+  const env = envOptions || {};
+  const html = fs.readFileSync(CONFIG_HTML_PATH, 'utf8');
+  const scriptMatches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+  assert.ok(scriptMatches.length >= 1, 'config.html must contain an inline <script>');
+  const scriptSource = scriptMatches.map((m) => m[1]).join('\n');
+
+  // Collect all element IDs declared in config.html
+  const elements = new Map();
+  for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+    elements.set(m[1], createFakeElement(m[1]));
+  }
+
+  const readyListeners = [];
+  const messageListeners = [];
+  const sentConfigMessages = [];
+  const readyMode = env.readyMode || 'emit-on-listen';
+
+  const PebbleBridge = {
+    readyTargets() {
+      if (readyMode === 'not-ready') return [];
+      return ['pkjs'];
+    },
+    addEventListener(type, cb) {
+      if (type === 'ready') {
+        readyListeners.push(cb);
+        if (readyMode === 'emit-on-listen') {
+          cb({ type: 'ready', target: 'pkjs' });
+        }
+      } else if (type === 'message') {
+        messageListeners.push(cb);
+      }
+    },
+    removeEventListener() {},
+    sendMessage(target, payload) {
+      sentConfigMessages.push({ target, payload });
+      if (target !== 'pkjs') {
+        return Promise.resolve({ ok: false, error: 'Unsupported target' });
+      }
+      return new Promise((resolve) => {
+        const wirePayload = JSON.parse(JSON.stringify(payload));
+        syncHandler.handleConfigMessage(wirePayload, (reply) => resolve(JSON.parse(JSON.stringify(reply))));
+      });
+    }
+  };
+
+  pebbleHarness.onPushToConfig = (msg) => {
+    messageListeners.forEach((cb) => cb({ type: 'message', target: 'pkjs', data: msg }));
+  };
+
+  const downloads = [];
+  const clipboardWrites = [];
+  const execCopyCalls = [];
+  const blobStore = new Map();
+  const revokedUrls = [];
+  const scheduledTimers = [];
+  let nextBlobId = 1;
+
+  class FakeBlob {
+    constructor(parts, options) {
+      this.content = parts.join('');
+      this.type = options && options.type ? options.type : '';
+    }
+  }
+
+  const fakeUrl = {
+    createObjectURL(blob) {
+      const url = 'blob:padel-test-' + (nextBlobId++);
+      blobStore.set(url, blob);
+      return url;
+    },
+    revokeObjectURL(url) {
+      revokedUrls.push(url);
+      blobStore.delete(url);
+    }
+  };
+
+  const bodyChildren = [];
+  const domReadyListeners = [];
+  const documentStub = {
+    readyState: 'complete',
+    body: {
+      appendChild(el) {
+        bodyChildren.push(el);
+        return el;
+      },
+      removeChild(el) {
+        const idx = bodyChildren.indexOf(el);
+        if (idx >= 0) bodyChildren.splice(idx, 1);
+        return el;
+      }
+    },
+    createElement(tag) {
+      const el = createFakeElement('', tag);
+      if (String(tag).toLowerCase() === 'a') {
+        el.click = function () {
+          const blob = blobStore.get(el.href);
+          downloads.push({
+            filename: el.download,
+            href: el.href,
+            mimeType: blob ? blob.type : '',
+            content: blob ? blob.content : ''
+          });
+        };
+      }
+      return el;
+    },
+    execCommand(cmd) {
+      if (cmd === 'copy') {
+        const ta = bodyChildren.find((c) => c.tagName === 'TEXTAREA');
+        if (env.execCommandCopy === false) {
+          return false;
+        }
+        execCopyCalls.push(ta ? ta.value : '');
+        return true;
+      }
+      return false;
+    },
+    getElementById(id) {
+      return elements.get(id) || null;
+    },
+    addEventListener(type, cb) {
+      if (type === 'DOMContentLoaded') domReadyListeners.push(cb);
+    }
+  };
+
+  let navigatorStub;
+  if (env.clipboardMode === 'none') {
+    navigatorStub = {};
+  } else if (env.clipboardMode === 'reject') {
+    navigatorStub = {
+      clipboard: {
+        writeText() {
+          return Promise.reject(new Error('WebView clipboard denied'));
+        }
+      }
+    };
+  } else {
+    navigatorStub = {
+      clipboard: {
+        writeText(text) {
+          clipboardWrites.push(text);
+          return Promise.resolve();
+        }
+      }
+    };
+  }
+
+  const sandboxSetTimeout = env.captureTimers
+    ? function (fn, delay) {
+        const entry = { fn, delay, cleared: false };
+        scheduledTimers.push(entry);
+        return entry;
+      }
+    : function (fn, delay) {
+        const t = setTimeout(fn, delay);
+        if (t && typeof t.unref === 'function') t.unref();
+        return t;
+      };
+  const sandboxClearTimeout = env.captureTimers
+    ? function (entry) {
+        if (entry) entry.cleared = true;
+      }
+    : clearTimeout;
+
+  const sandbox = {
+    window: null,
+    document: documentStub,
+    navigator: navigatorStub,
+    Blob: FakeBlob,
+    URL: fakeUrl,
+    Pebble: PebbleBridge,
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    JSON,
+    Promise,
+    encodeURIComponent,
+    setTimeout: sandboxSetTimeout,
+    clearTimeout: sandboxClearTimeout
+  };
+  sandbox.window = sandbox;
+
+  vm.runInNewContext(scriptSource, sandbox, { filename: 'config.html' });
+  domReadyListeners.forEach((cb) => cb());
+
+  return {
+    window: sandbox,
+    elements,
+    downloads,
+    clipboardWrites,
+    execCopyCalls,
+    blobStore,
+    revokedUrls,
+    scheduledTimers,
+    sentConfigMessages,
+    emitReady(target) {
+      readyListeners.forEach((cb) => cb({ type: 'ready', target: target || 'pkjs' }));
+    },
+    async flushMicrotasks() {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  };
+}
+
+function makeSyncPayload({ matchId, startTs, endTs, format, deuceRule, status, history }) {
+  return {
+    MATCH_ID: matchId,
+    START_TS: startTs,
+    END_TS: endTs,
+    MATCH_FORMAT: format,
+    DEUCE_RULE: deuceRule,
+    MATCH_STATUS: status,
+    HISTORY_LEN: history.length,
+    PACKED_HISTORY: scoring.packHistory(history)
+  };
+}
+
+test('config.html is 100% offline with zero external CDN or network dependencies', () => {
+  const html = fs.readFileSync(CONFIG_HTML_PATH, 'utf8');
+  assert.doesNotMatch(html, /https?:\/\//i, 'no http:// or https:// URLs allowed');
+  assert.doesNotMatch(html, /<script[^>]+src=/i, 'no external script src allowed');
+  assert.doesNotMatch(html, /<link[^>]+rel=["']stylesheet["']/i, 'no external stylesheet links allowed');
+  assert.doesNotMatch(html, /@import\s+/i, 'no CSS @import allowed');
+  const scriptMatches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+  assert.equal(scriptMatches.length, 1, 'config.html should contain a single unified <script> module');
+});
+
+test('config.html renders chronological Match History with W/L and Match Status badges, and opens Match Detail', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // Match 1 (older): Completed 6-0, 6-0 win (24 Me W + 24 Partner W)
+  const m1History = [];
+  for (let i = 0; i < 48; i += 1) {
+    m1History.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+  }
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 101,
+    startTs: 1700000000,
+    endTs: 1700003600,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED,
+    history: m1History
+  }));
+
+  // Match 2 (middle): Incomplete 1-0 games + 40-40 Ad-In
+  const m2History = [
+    O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, // Game 1 -> 1-0
+    O.ME_WINNER, O.PARTNER_WINNER, O.OPP_UE,            // 40-0
+    O.ME_UE, O.PARTNER_UE, O.OPP_WINNER,                // 40-40
+    O.ME_WINNER                                         // Ad-In
+  ];
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 102,
+    startTs: 1700010000,
+    endTs: 1700011200,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: m2History
+  }));
+
+  // Match 3 (newest): Open-Ended
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 103,
+    startTs: 1700020000,
+    endTs: 1700020900,
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history: [O.PARTNER_WINNER, O.ME_UE, O.OPP_WINNER, O.ME_WINNER]
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  const historyEl = page.elements.get('history-list');
+  assert.ok(historyEl, '#history-list element must exist');
+  const historyHtml = historyEl.innerHTML;
+
+  // Verify chronological ordering: 103 before 102 before 101
+  const idx103 = historyHtml.indexOf('data-match-id="103"');
+  const idx102 = historyHtml.indexOf('data-match-id="102"');
+  const idx101 = historyHtml.indexOf('data-match-id="101"');
+  assert.ok(idx103 >= 0 && idx102 > idx103 && idx101 > idx102, 'matches must be newest-first');
+
+  // Verify status & W/L badges and set scores
+  assert.match(historyHtml, /Open-Ended/);
+  assert.match(historyHtml, /Incomplete/);
+  assert.match(historyHtml, /Completed/);
+  assert.match(historyHtml, /WIN/);
+  assert.match(historyHtml, /6-0/);
+
+  // Open Match Detail for Match 102 (Advantage match with Ad-In)
+  await page.window.PadelCompanion.openMatchDetail(102);
+  await page.flushMicrotasks();
+
+  const detailView = page.elements.get('view-detail');
+  const historyView = page.elements.get('view-history');
+  assert.equal(detailView.hidden, false);
+  assert.equal(historyView.hidden, true);
+
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+  assert.match(detailHtml, /Incomplete/);
+  assert.match(detailHtml, /Advantage/);
+  assert.match(detailHtml, /Our Team/);
+  assert.match(detailHtml, /Net Differential|Net/);
+  assert.match(detailHtml, /Set 1/);
+  assert.match(detailHtml, /Ad-In/);
+  assert.match(detailHtml, /40-40/);
+
+  // Return to Match History
+  page.window.PadelCompanion.showHistory();
+  assert.equal(historyView.hidden, false);
+  assert.equal(detailView.hidden, true);
+
+  // Live push: a 4th match syncs over AppMessage while config page is open
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 104,
+    startTs: 1700030000,
+    endTs: 1700030600,
+    format: scoring.MatchFormat.SUPER_TIEBREAK,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER, O.ME_WINNER]
+  }));
+  await page.flushMicrotasks();
+
+  assert.match(historyEl.innerHTML, /data-match-id="104"/, 'live matches_updated push refreshes Match History');
+});
+
+test('config.html renders empty state and Completed Loss + Super-Tiebreak detail', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+  assert.match(page.elements.get('history-list').innerHTML, /No Match Records Yet/);
+
+  const O = scoring.PointOutcome;
+  // Set 1: 6-0 Us, Set 2: 0-6 Opp, Set 3: Super-Tiebreak 6-10 Opp (Completed Loss)
+  const history = [];
+  for (let i = 0; i < 24; i += 1) history.push(O.ME_WINNER);
+  for (let i = 0; i < 24; i += 1) history.push(O.OPP_WINNER);
+  for (let i = 0; i < 6; i += 1) {
+    history.push(O.PARTNER_WINNER);
+    history.push(O.ME_UE);
+  }
+  for (let i = 0; i < 4; i += 1) history.push(O.OPP_WINNER);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 205,
+    startTs: 1700040000,
+    endTs: 1700043600,
+    format: scoring.MatchFormat.SUPER_TIEBREAK,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED,
+    history
+  }));
+  await page.flushMicrotasks();
+
+  const historyHtml = page.elements.get('history-list').innerHTML;
+  assert.match(historyHtml, /LOSS/);
+  assert.match(historyHtml, /Completed/);
+  assert.match(historyHtml, /6-10/);
+
+  await page.window.PadelCompanion.openMatchDetail(205);
+  await page.flushMicrotasks();
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+  assert.match(detailHtml, /Super-Tiebreak/);
+  assert.match(detailHtml, /STB 6-10/);
+  assert.match(detailHtml, /Set 3/);
+});
+
+test('config.html edits and persists Partner, Opponents, court, and notes across companion reload', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 301,
+    startTs: 1700050000,
+    endTs: 1700051800,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER, O.PARTNER_WINNER, O.ME_UE, O.OPP_WINNER]
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  await page.window.PadelCompanion.openMatchDetail(301);
+  await page.flushMicrotasks();
+
+  page.elements.get('meta-partner').value = 'Elena';
+  page.elements.get('meta-opponents').value = 'Marco & Luis';
+  page.elements.get('meta-court').value = 'Club Central Court 2';
+  page.elements.get('meta-notes').value = 'Windy evening, strong volleys';
+  page.elements.get('metadata-form').submit();
+  await page.flushMicrotasks();
+
+  // Immediately visible in Match Detail
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+  assert.match(detailHtml, /Elena/);
+  assert.match(detailHtml, /Marco &amp; Luis/);
+  assert.match(detailHtml, /Club Central Court 2/);
+  assert.match(detailHtml, /Windy evening, strong volleys/);
+
+  // Immediately visible in Match History cards
+  const historyHtml = page.elements.get('history-list').innerHTML;
+  assert.match(historyHtml, /Partner: Elena/);
+  assert.match(historyHtml, /vs Marco &amp; Luis/);
+
+  // Simulate full companion + PKJS reload from localStorage
+  const reloadedStore = matchStoreMod.createMatchStore(storage);
+  const reloadedHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store: reloadedStore });
+  const reloadedPage = mountConfigPage(reloadedHandler, pebbleHarness);
+  await reloadedPage.flushMicrotasks();
+
+  assert.match(reloadedPage.elements.get('history-list').innerHTML, /Partner: Elena/);
+  assert.match(reloadedPage.elements.get('history-list').innerHTML, /vs Marco &amp; Luis/);
+
+  await reloadedPage.window.PadelCompanion.openMatchDetail(301);
+  await reloadedPage.flushMicrotasks();
+  assert.equal(reloadedPage.elements.get('meta-partner').value, 'Elena');
+  assert.equal(reloadedPage.elements.get('meta-opponents').value, 'Marco & Luis');
+  assert.equal(reloadedPage.elements.get('meta-court').value, 'Club Central Court 2');
+  assert.equal(reloadedPage.elements.get('meta-notes').value, 'Windy evening, strong volleys');
+});
+
+test('config.html Aggregate Stats enforces Match Status W/L exclusion, Partner filter, and delete with confirmation', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // Match 401: Completed WIN with Alex (6-0, 6-0: 24 Me W, 24 Partner W)
+  const histWinAlex = [];
+  for (let i = 0; i < 48; i += 1) histWinAlex.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+  // Match 402: Completed LOSS with Alex (0-6, 0-6: 24 Me UE, 24 Partner UE)
+  const histLossAlex = [];
+  for (let i = 0; i < 48; i += 1) histLossAlex.push(i % 2 === 0 ? O.ME_UE : O.PARTNER_UE);
+  // Match 403: Incomplete with Alex (3 Me W, 1 Partner W, 2 Opp W)
+  const histIncAlex = [O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.PARTNER_WINNER, O.OPP_WINNER, O.OPP_WINNER];
+  // Match 404: Completed WIN with Sam (6-0, 6-0: 48 Me W)
+  const histWinSam = [];
+  for (let i = 0; i < 48; i += 1) histWinSam.push(O.ME_WINNER);
+  // Match 405: Open-Ended untagged (4 Me W, 2 Partner UE, 4 Opp UE)
+  const histOpen = [
+    O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER,
+    O.PARTNER_UE, O.PARTNER_UE,
+    O.OPP_UE, O.OPP_UE, O.OPP_UE, O.OPP_UE
+  ];
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 401, startTs: 1700060000, endTs: 1700063600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: histWinAlex
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 402, startTs: 1700070000, endTs: 1700073600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: histLossAlex
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 403, startTs: 1700080000, endTs: 1700081200,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: histIncAlex
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 404, startTs: 1700090000, endTs: 1700093600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: histWinSam
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 405, startTs: 1700100000, endTs: 1700101200,
+    format: scoring.MatchFormat.OPEN_ENDED, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED, history: histOpen
+  }));
+
+  store.updateMatchMetadata(401, { partner: 'Alex' });
+  store.updateMatchMetadata(402, { partner: 'Alex' });
+  store.updateMatchMetadata(403, { partner: 'Alex' });
+  store.updateMatchMetadata(404, { partner: 'Sam' });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // Switch to Aggregate Stats tab
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.elements.get('view-stats').hidden, false);
+  assert.equal(page.elements.get('view-history').hidden, true);
+
+  // All Partners: 2W-1L = 66.7% (Completed only), averages across all 5 matches (Our Team: 20.8 W, 10.0 UE, +10.8 Net)
+  let statsHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(statsHtml, /66\.7%/);
+  assert.match(statsHtml, /2W\s*-\s*1L/);
+  assert.match(statsHtml, /3 Completed/);
+  assert.match(statsHtml, /1 Incomplete/);
+  assert.match(statsHtml, /1 Open-Ended/);
+  assert.match(statsHtml, /20\.8/);
+  assert.match(statsHtml, /10\.0/);
+  assert.match(statsHtml, /\+10\.8/);
+
+  // Partner dropdown contains All Partners, Alex, and Sam
+  const filterEl = page.elements.get('stats-partner-filter');
+  assert.match(filterEl.innerHTML, /All Partners/);
+  assert.match(filterEl.innerHTML, /value="Alex"/);
+  assert.match(filterEl.innerHTML, /value="Sam"/);
+
+  // Filter by Alex: 1W-1L = 50.0% (2 Completed, 1 Incomplete), Our Team avg 17.3 W, 16.0 UE, +1.3 Net
+  filterEl.change('Alex');
+  await page.flushMicrotasks();
+
+  statsHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(statsHtml, /50\.0%/);
+  assert.match(statsHtml, /1W\s*-\s*1L/);
+  assert.match(statsHtml, /2 Completed/);
+  assert.match(statsHtml, /1 Incomplete/);
+  assert.match(statsHtml, /17\.3/);
+  assert.match(statsHtml, /16\.0/);
+  assert.match(statsHtml, /\+1\.3/);
+
+  // Return to All Partners
+  filterEl.change('');
+  await page.flushMicrotasks();
+  assert.match(page.elements.get('stats-content').innerHTML, /66\.7%/);
+
+  // Delete Match 402 (Alex's Completed LOSS) with confirmation
+  await page.window.PadelCompanion.openMatchDetail(402);
+  await page.flushMicrotasks();
+
+  const confirmBox = page.elements.get('delete-confirm-box');
+  assert.equal(confirmBox.hidden, true, 'confirmation prompt hidden before clicking Delete');
+
+  page.elements.get('btn-delete-match').click();
+  assert.equal(confirmBox.hidden, false, 'clicking Delete reveals confirmation prompt');
+  assert.equal(store.count(), 5, 'match must NOT be deleted before confirmation');
+
+  // Cancel keeps match intact
+  page.elements.get('btn-cancel-delete').click();
+  assert.equal(confirmBox.hidden, true);
+  assert.equal(store.count(), 5);
+
+  // Confirm delete permanently removes Match 402
+  page.elements.get('btn-delete-match').click();
+  page.elements.get('btn-confirm-delete').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.elements.get('view-history').hidden, false);
+  assert.doesNotMatch(page.elements.get('history-list').innerHTML, /data-match-id="402"/);
+
+  // Verify permanent deletion in localStorage after reload
+  const verifyStore = matchStoreMod.createMatchStore(storage);
+  assert.equal(verifyStore.count(), 4);
+  assert.equal(verifyStore.getMatch(402), null);
+
+  // Aggregate Stats refreshed: now 2W-0L = 100.0%
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+  statsHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(statsHtml, /100\.0%/);
+  assert.match(statsHtml, /2W\s*-\s*0L/);
+
+  // Filter by Sam, then delete Sam's only match (404) -> Partner filter resets cleanly to All Partners
+  page.elements.get('stats-partner-filter').change('Sam');
+  await page.flushMicrotasks();
+  assert.equal(page.window.PadelCompanion.getState().selectedPartner, 'Sam');
+
+  await page.window.PadelCompanion.openMatchDetail(404);
+  await page.flushMicrotasks();
+  page.elements.get('btn-delete-match').click();
+  page.elements.get('btn-confirm-delete').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.window.PadelCompanion.getState().selectedPartner, '');
+  assert.doesNotMatch(page.elements.get('stats-partner-filter').innerHTML, /value="Sam"/);
+});
+
+test('config.html Aggregate Stats shows -- win rate with averages when no Completed matches exist', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 501, startTs: 1700110000, endTs: 1700111000,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.ME_WINNER, O.ME_WINNER, O.ME_UE]
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 502, startTs: 1700120000, endTs: 1700121000,
+    format: scoring.MatchFormat.OPEN_ENDED, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED, history: [O.PARTNER_WINNER, O.PARTNER_WINNER, O.PARTNER_WINNER, O.PARTNER_UE]
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+
+  const statsHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(statsHtml, /No Completed matches/);
+  assert.match(statsHtml, /0 Completed/);
+  assert.match(statsHtml, /1 Incomplete/);
+  assert.match(statsHtml, /1 Open-Ended/);
+  assert.match(statsHtml, /2\.5/); // Our Team avg winners across 2 matches
+  assert.match(statsHtml, /\+1\.5/); // Our Team avg net diff across 2 matches
+});
+
+test('config.html Backup & Restore JSON export -> wipe -> paste & file restore round-trip refreshes History and Aggregate Stats', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  const winHist = [];
+  for (let i = 0; i < 48; i += 1) winHist.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 601, startTs: 1700200000, endTs: 1700203600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: winHist
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 602, startTs: 1700210000, endTs: 1700211200,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.ME_WINNER, O.ME_UE, O.OPP_UE, O.PARTNER_WINNER]
+  }));
+  store.updateMatchMetadata(601, {
+    partner: 'Elena',
+    opponents: 'Marco & Luis',
+    court: 'Club Court 1',
+    notes: 'Solid serves\nGreat bandeja'
+  });
+  store.updateMatchMetadata(602, {
+    partner: 'Alex',
+    opponents: 'Diego & Pablo',
+    court: 'Outdoor 3',
+    notes: 'Rain stopped play'
+  });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // Navigate to Backup & Restore tab
+  page.elements.get('tab-backup').click();
+  await page.flushMicrotasks();
+  assert.equal(page.elements.get('view-backup').hidden, false);
+  assert.equal(page.elements.get('view-history').hidden, true);
+
+  // Download JSON backup
+  page.elements.get('btn-download-json').click();
+  await page.flushMicrotasks();
+  assert.equal(page.downloads.length, 1);
+  assert.match(page.downloads[0].filename, /^padel-stats-backup-\d{4}-\d{2}-\d{2}\.json$/);
+  const downloadedJson = page.downloads[0].content;
+  const parsedExport = JSON.parse(downloadedJson);
+  assert.equal(parsedExport.schema_version, 1);
+  assert.equal(parsedExport.matches.length, 2);
+  assert.equal(parsedExport.matches[0].points.length, 4); // newest first (602)
+
+  // Copy JSON backup via navigator.clipboard
+  page.elements.get('btn-copy-json').click();
+  await page.flushMicrotasks();
+  assert.equal(page.clipboardWrites.length, 1);
+  assert.equal(JSON.parse(page.clipboardWrites[0]).matches.length, 2);
+
+  // Wipe localStorage completely and mount a fresh companion instance
+  storage.clear();
+  const wipedStore = matchStoreMod.createMatchStore(storage);
+  assert.equal(wipedStore.count(), 0);
+  const wipedHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store: wipedStore });
+  const freshPage = mountConfigPage(wipedHandler, pebbleHarness);
+  await freshPage.flushMicrotasks();
+  assert.match(freshPage.elements.get('history-list').innerHTML, /No Match Records Yet/);
+
+  // Restore via Paste JSON to Restore
+  freshPage.elements.get('tab-backup').click();
+  await freshPage.flushMicrotasks();
+  freshPage.elements.get('input-paste-json').value = page.clipboardWrites[0];
+  freshPage.elements.get('btn-restore-paste').click();
+  await freshPage.flushMicrotasks();
+
+  const importStatusEl = freshPage.elements.get('backup-import-status');
+  assert.match(importStatusEl.textContent, /2/);
+  assert.equal(importStatusEl.classList.contains('is-error'), false);
+
+  // Match History & Aggregate Stats must be refreshed immediately
+  assert.match(freshPage.elements.get('history-list').innerHTML, /data-match-id="601"/);
+  assert.match(freshPage.elements.get('history-list').innerHTML, /Partner: Elena/);
+  assert.match(freshPage.elements.get('history-list').innerHTML, /data-match-id="602"/);
+  assert.match(freshPage.elements.get('stats-content').innerHTML, /100\.0%/);
+  assert.match(freshPage.elements.get('stats-content').innerHTML, /1W\s*-\s*0L/);
+  assert.match(freshPage.elements.get('stats-partner-filter').innerHTML, /value="Elena"/);
+  assert.match(freshPage.elements.get('stats-partner-filter').innerHTML, /value="Alex"/);
+
+  // Wipe again and restore via JSON File Upload
+  storage.clear();
+  const wipedStore2 = matchStoreMod.createMatchStore(storage);
+  const wipedHandler2 = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store: wipedStore2 });
+  const filePage = mountConfigPage(wipedHandler2, pebbleHarness);
+  await filePage.flushMicrotasks();
+
+  const fileInput = filePage.elements.get('input-import-file');
+  fileInput.files = [{
+    name: 'backup.json',
+    text: async () => downloadedJson
+  }];
+  fileInput.dispatchEvent({ type: 'change', target: fileInput, preventDefault() {} });
+  await filePage.flushMicrotasks();
+
+  assert.equal(wipedStore2.count(), 2);
+  assert.equal(wipedStore2.getMatch(601).notes, 'Solid serves\nGreat bandeja');
+  assert.match(filePage.elements.get('history-list').innerHTML, /data-match-id="601"/);
+  assert.match(filePage.elements.get('stats-content').innerHTML, /100\.0%/);
+});
+
+test('config.html Backup & Restore performs duplicate-safe merge and rejects malformed JSON without mutating localStorage', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  const winHist = [];
+  for (let i = 0; i < 48; i += 1) winHist.push(O.ME_WINNER);
+  const lossHist = [];
+  for (let i = 0; i < 48; i += 1) lossHist.push(O.OPP_WINNER);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 701, startTs: 1700300000, endTs: 1700303600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: winHist
+  }));
+  store.updateMatchMetadata(701, { partner: 'OriginalPartner' });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+  page.elements.get('tab-backup').click();
+  await page.flushMicrotasks();
+
+  // Merge payload: duplicate 701 (attempted overwrite) + new 702 (Completed LOSS)
+  const mergeJson = JSON.stringify({
+    app: 'padel-stats',
+    schema_version: 1,
+    matches: [
+      {
+        match_id: 701,
+        start_timestamp: 1700300000,
+        end_timestamp: 1700303600,
+        format: scoring.MatchFormat.BEST_OF_3,
+        deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+        status: scoring.MatchStatus.COMPLETED,
+        history_len: 48,
+        packed_history: scoring.packHistory(winHist),
+        partner: 'OverwrittenPartner'
+      },
+      {
+        match_id: 702,
+        start_timestamp: 1700310000,
+        end_timestamp: 1700313600,
+        format: scoring.MatchFormat.BEST_OF_3,
+        deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+        status: scoring.MatchStatus.COMPLETED,
+        history_len: 48,
+        packed_history: scoring.packHistory(lossHist),
+        partner: 'Sam'
+      }
+    ]
+  });
+
+  page.elements.get('input-paste-json').value = mergeJson;
+  page.elements.get('btn-restore-paste').click();
+  await page.flushMicrotasks();
+
+  assert.equal(store.count(), 2);
+  assert.equal(store.getMatch(701).partner, 'OriginalPartner');
+  assert.equal(store.getMatch(702).partner, 'Sam');
+  assert.match(page.elements.get('backup-import-status').textContent, /1.*imported|Restored 1/i);
+  assert.match(page.elements.get('backup-import-status').textContent, /1.*skip|duplicate/i);
+  // Aggregate Stats refreshed immediately: 1W-1L = 50.0%
+  assert.match(page.elements.get('stats-content').innerHTML, /50\.0%/);
+  assert.match(page.elements.get('stats-content').innerHTML, /1W\s*-\s*1L/);
+
+  // Snapshot localStorage and test malformed JSON rejection
+  const snapshotBefore = storage.getItem(matchStoreMod.STORAGE_KEY);
+
+  page.elements.get('input-paste-json').value = '{broken json!!!';
+  page.elements.get('btn-restore-paste').click();
+  await page.flushMicrotasks();
+
+  const statusEl = page.elements.get('backup-import-status');
+  assert.equal(statusEl.classList.contains('is-error'), true);
+  assert.match(statusEl.textContent, /invalid json/i);
+  assert.equal(storage.getItem(matchStoreMod.STORAGE_KEY), snapshotBefore);
+
+  // Schema-invalid JSON rejection
+  page.elements.get('input-paste-json').value = JSON.stringify({
+    app: 'padel-stats',
+    schema_version: 1,
+    matches: [{ match_id: 0 }]
+  });
+  page.elements.get('btn-restore-paste').click();
+  await page.flushMicrotasks();
+
+  assert.equal(statusEl.classList.contains('is-error'), true);
+  assert.match(statusEl.textContent, /match_id/i);
+  assert.equal(storage.getItem(matchStoreMod.STORAGE_KEY), snapshotBefore);
+});
+
+test('config.html CSV export (download + copy) and WebView clipboard fallbacks work cleanly', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 801, startTs: 1700400000, endTs: 1700401800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.ME_WINNER, O.PARTNER_WINNER, O.ME_UE]
+  }));
+  store.updateMatchMetadata(801, {
+    partner: 'Alex, Sr.',
+    opponents: 'Marco "Ace" & Luis',
+    notes: 'Line 1\nLine 2, strong net'
+  });
+
+  // 1) WebView where navigator.clipboard is unavailable -> execCommand('copy') fallback succeeds
+  const pageFallback = mountConfigPage(syncHandler, pebbleHarness, {
+    clipboardMode: 'none',
+    execCommandCopy: true
+  });
+  await pageFallback.flushMicrotasks();
+  pageFallback.elements.get('tab-backup').click();
+  await pageFallback.flushMicrotasks();
+
+  pageFallback.elements.get('btn-download-csv').click();
+  await pageFallback.flushMicrotasks();
+  assert.equal(pageFallback.downloads.length, 1);
+  assert.match(pageFallback.downloads[0].filename, /^padel-stats-matches-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert.ok(pageFallback.downloads[0].content.includes('"Alex, Sr."'));
+  assert.ok(pageFallback.downloads[0].content.includes('"Marco ""Ace"" & Luis"'));
+  assert.ok(pageFallback.downloads[0].content.includes('"Line 1\nLine 2, strong net"'));
+
+  pageFallback.elements.get('btn-copy-csv').click();
+  await pageFallback.flushMicrotasks();
+  assert.equal(pageFallback.execCopyCalls.length, 1);
+  assert.equal(pageFallback.execCopyCalls[0], pageFallback.downloads[0].content);
+
+  // 2) Strict WebView where BOTH navigator.clipboard rejects AND execCommand fails -> manual copy textarea revealed
+  const pageStrict = mountConfigPage(syncHandler, pebbleHarness, {
+    clipboardMode: 'reject',
+    execCommandCopy: false
+  });
+  await pageStrict.flushMicrotasks();
+  pageStrict.elements.get('tab-backup').click();
+  await pageStrict.flushMicrotasks();
+
+  pageStrict.elements.get('btn-copy-json').click();
+  await pageStrict.flushMicrotasks();
+  const manualBox = pageStrict.elements.get('backup-manual-copy-box');
+  const manualTa = pageStrict.elements.get('backup-manual-copy');
+  assert.equal(manualBox.hidden, false);
+  assert.equal(JSON.parse(manualTa.value).matches[0].match_id, 801);
+});
+
+test('config.html Watch Settings validates 1-to-1 Button Mapping, persists & pushes to watch, and resets to defaults', async () => {
+  const storage = createMockStorage();
+  const matchStore = matchStoreMod.createMatchStore(storage);
+  const settingsStore = settingsStoreMod.createSettingsStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const sentAppMessages = [];
+  let watchConnected = true;
+
+  const mockPebble = {
+    sendAppMessage(dict, onSuccess, onFailure) {
+      sentAppMessages.push(dict);
+      if (watchConnected) {
+        if (typeof onSuccess === 'function') onSuccess({ data: { transactionId: sentAppMessages.length } });
+      } else if (typeof onFailure === 'function') {
+        onFailure({ error: { message: 'Disconnected' } });
+      }
+    },
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({
+    pebble: mockPebble,
+    store: matchStore,
+    settingsStore
+  });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // Switch to Watch Settings tab
+  const settingsTabBtn = page.elements.get('tab-settings');
+  assert.ok(settingsTabBtn, '#tab-settings button must exist');
+  settingsTabBtn.click();
+  await page.flushMicrotasks();
+
+  const viewSettings = page.elements.get('view-settings');
+  const viewHistory = page.elements.get('view-history');
+  const viewStats = page.elements.get('view-stats');
+  assert.equal(viewSettings.hidden, false);
+  assert.equal(viewHistory.hidden, true);
+  assert.equal(viewStats.hidden, true);
+
+  // Loaded defaults into controls
+  assert.equal(page.elements.get('cfg-format').value, '0');
+  assert.equal(page.elements.get('cfg-deuce').value, '0');
+  assert.equal(page.elements.get('cfg-haptics').checked, true);
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(page.elements.get('cfg-map-' + i).value, String(i));
+  }
+  assert.equal(page.elements.get('btn-save-settings').disabled, false);
+  assert.equal(page.elements.get('cfg-validation-error').hidden, true);
+
+  // Create a duplicate assignment (both UP Single and UP Double mapped to Partner Winner = 1)
+  const map0 = page.elements.get('cfg-map-0');
+  map0.value = '1';
+  map0.dispatchEvent({ type: 'change', target: map0 });
+
+  assert.equal(page.elements.get('btn-save-settings').disabled, true);
+  assert.equal(page.elements.get('cfg-validation-error').hidden, false);
+  assert.match(page.elements.get('cfg-validation-error').textContent, /Duplicate|Unmapped/i);
+
+  // Attempting save while invalid sends nothing to watch
+  await page.window.PadelCompanion.saveSettings();
+  assert.equal(sentAppMessages.length, 0);
+
+  // Fix into valid cross-polarity permutation: swap UP Single (Me W=0) and DOWN Single (Me UE=3)
+  map0.value = '3';
+  map0.dispatchEvent({ type: 'change', target: map0 });
+  const map3 = page.elements.get('cfg-map-3');
+  map3.value = '0';
+  map3.dispatchEvent({ type: 'change', target: map3 });
+
+  assert.equal(page.elements.get('btn-save-settings').disabled, false);
+  assert.equal(page.elements.get('cfg-validation-error').hidden, true);
+  assert.equal(page.elements.get('cfg-polarity-note').hidden, false);
+
+  // Update default Match Format, Deuce Rule, and Haptics Off, then Save
+  page.elements.get('cfg-format').value = '1';
+  page.elements.get('cfg-deuce').value = '1';
+  page.elements.get('cfg-haptics').checked = false;
+
+  page.elements.get('btn-save-settings').click();
+  await page.flushMicrotasks();
+
+  assert.equal(sentAppMessages.length, 1);
+  assert.deepEqual(sentAppMessages[0], {
+    CFG_FORMAT: 1,
+    CFG_DEUCE: 1,
+    CFG_HAPTICS: 0,
+    CFG_BUTTON_MAP: [3, 1, 2, 0, 4, 5]
+  });
+  assert.match(page.elements.get('cfg-sync-status').textContent, /Synced to watch/i);
+
+  // Save while watch is disconnected shows deferred sync notice, then auto-clears on reconnect
+  watchConnected = false;
+  page.elements.get('cfg-format').value = '2';
+  page.elements.get('btn-save-settings').click();
+  await page.flushMicrotasks();
+  assert.equal(settingsStore.hasPendingPush(), true);
+  assert.match(page.elements.get('cfg-sync-status').textContent, /when watch connects|pending/i);
+
+  watchConnected = true;
+  syncHandler.handleAppMessage({ WATCH_READY: 1 });
+  await page.flushMicrotasks();
+  assert.equal(settingsStore.hasPendingPush(), false);
+  assert.match(page.elements.get('cfg-sync-status').textContent, /Synced to watch/i);
+
+  // Reset to Defaults restores canonical controls and pushes defaults to watch
+  page.elements.get('btn-reset-settings').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.elements.get('cfg-format').value, '0');
+  assert.equal(page.elements.get('cfg-deuce').value, '0');
+  assert.equal(page.elements.get('cfg-haptics').checked, true);
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(page.elements.get('cfg-map-' + i).value, String(i));
+  }
+  assert.equal(page.elements.get('cfg-polarity-note').hidden, true);
+  assert.deepEqual(sentAppMessages[sentAppMessages.length - 1], {
+    CFG_FORMAT: 0,
+    CFG_DEUCE: 0,
+    CFG_HAPTICS: 1,
+    CFG_BUTTON_MAP: [0, 1, 2, 3, 4, 5]
+  });
+});
+
+test('config.html checks Pebble.readyTargets() on init without double-initializing', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 901, startTs: 1700500000, endTs: 1700500600,
+    format: scoring.MatchFormat.SUPER_TIEBREAK, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.ME_WINNER]
+  }));
+
+  // Case 1: pkjs is already in readyTargets() and addEventListener('ready') does NOT retroactively emit
+  const pageAlreadyReady = mountConfigPage(syncHandler, pebbleHarness, { readyMode: 'already-ready-no-emit' });
+  await pageAlreadyReady.flushMicrotasks();
+
+  const getMatchesCalls1 = pageAlreadyReady.sentConfigMessages.filter((m) => m.payload.type === 'get_matches');
+  assert.equal(getMatchesCalls1.length, 1, 'should load Match History once via readyTargets()');
+  assert.match(pageAlreadyReady.elements.get('history-list').innerHTML, /data-match-id="901"/);
+
+  // If a late ready event also fires later, it must NOT double-fetch
+  pageAlreadyReady.emitReady('pkjs');
+  await pageAlreadyReady.flushMicrotasks();
+  assert.equal(
+    pageAlreadyReady.sentConfigMessages.filter((m) => m.payload.type === 'get_matches').length,
+    1,
+    'late ready event after readyTargets() init must not double-fetch'
+  );
+
+  // Case 2: both addEventListener('ready') emits AND readyTargets() contains 'pkjs' -> still only 1 fetch
+  const pageEmitAndReady = mountConfigPage(syncHandler, pebbleHarness, { readyMode: 'emit-on-listen' });
+  await pageEmitAndReady.flushMicrotasks();
+  assert.equal(
+    pageEmitAndReady.sentConfigMessages.filter((m) => m.payload.type === 'get_matches').length,
+    1,
+    'emit-on-listen + readyTargets() must not double-fetch'
+  );
+});
+
+test('config.html defers URL.revokeObjectURL by 1000ms after file download click', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness, { captureTimers: true });
+  await page.flushMicrotasks();
+
+  page.elements.get('tab-backup').click();
+  await page.flushMicrotasks();
+  page.elements.get('btn-download-json').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.downloads.length, 1);
+  const blobUrl = page.downloads[0].href;
+  assert.ok(blobUrl.startsWith('blob:'));
+  assert.equal(page.revokedUrls.length, 0, 'blob URL must NOT be revoked synchronously after click');
+  assert.equal(page.blobStore.has(blobUrl), true, 'blob URL must remain alive immediately after click');
+
+  const revokeTimer = page.scheduledTimers.find((t) => t.delay === 1000);
+  assert.ok(revokeTimer, 'URL.revokeObjectURL must be deferred with setTimeout(..., 1000)');
+  revokeTimer.fn();
+  assert.deepEqual(page.revokedUrls, [blobUrl]);
+  assert.equal(page.blobStore.has(blobUrl), false);
+});
+
+test('config.html uses canonical Glossary labels, renders TB chip in History, and updates status text on Watch Settings tab', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const settingsStore = settingsStoreMod.createSettingsStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store, settingsStore });
+
+  const O = scoring.PointOutcome;
+  // Build a 6-6 set won 7-6 in a Tiebreak using all 6 Point Outcomes
+  const history = [
+    O.ME_WINNER, O.PARTNER_WINNER, O.OPP_UE, O.ME_WINNER,     // 1-0
+    O.ME_UE, O.PARTNER_UE, O.OPP_WINNER, O.OPP_WINNER         // 1-1
+  ];
+  for (let g = 0; g < 5; g += 1) {
+    for (let p = 0; p < 4; p += 1) history.push(O.ME_WINNER);
+    for (let p = 0; p < 4; p += 1) history.push(O.OPP_WINNER);
+  }
+  for (let p = 0; p < 7; p += 1) history.push(O.ME_WINNER);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 950, startTs: 1700600000, endTs: 1700603600,
+    format: scoring.MatchFormat.SUPER_TIEBREAK, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  const historyHtml = page.elements.get('history-list').innerHTML;
+  assert.match(historyHtml, /Best of 3 \(Super-Tiebreak\)/, 'canonical Super-Tiebreak format label required');
+  assert.doesNotMatch(historyHtml, /Super-TB/, 'avoided Super-TB abbreviation must not appear');
+  assert.match(historyHtml, /7-6<small>TB<\/small>/, 'Match History must render TB chip for 7-6 tiebreak set');
+
+  await page.window.PadelCompanion.openMatchDetail(950);
+  await page.flushMicrotasks();
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+  assert.match(detailHtml, /Me Winner/);
+  assert.match(detailHtml, /Partner Winner/);
+  assert.match(detailHtml, /Opponents Unforced Error/);
+  assert.match(detailHtml, /Me Unforced Error/);
+  assert.match(detailHtml, /Partner Unforced Error/);
+  assert.match(detailHtml, /Opponents Winner/);
+  assert.doesNotMatch(detailHtml, />Opp UE</);
+  assert.doesNotMatch(detailHtml, />Opp W</);
+  assert.doesNotMatch(detailHtml, />Me UE</);
+  assert.doesNotMatch(detailHtml, />Partner UE</);
+
+  // Dynamically populated Button Mapping select options
+  const map0Html = page.elements.get('cfg-map-0').innerHTML;
+  assert.match(map0Html, /Me Winner \(\+ Won\)/);
+  assert.match(map0Html, /Opponents Unforced Error \(\+ Won\)/);
+  assert.match(map0Html, /Opponents Winner \(- Lost\)/);
+
+  // Switching to Watch Settings tab updates #status-text
+  page.elements.get('tab-settings').click();
+  await page.flushMicrotasks();
+  assert.equal(page.elements.get('status-text').textContent, 'Watch Settings');
+});
+

@@ -1,0 +1,2360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Padel Stats Companion</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #182028;
+      --surface-alt: #202a35;
+      --border: #2c3947;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --win: #4ade80;
+      --win-bg: rgba(74, 222, 128, 0.14);
+      --loss: #f87171;
+      --loss-bg: rgba(248, 113, 113, 0.14);
+      --warn: #fbbf24;
+      --warn-bg: rgba(251, 191, 36, 0.14);
+      --accent: #38bdf8;
+      --accent-bg: rgba(56, 189, 248, 0.14);
+      --radius: 12px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(15, 20, 25, 0.94);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn:active {
+      opacity: 0.8;
+    }
+
+    .btn-primary {
+      background: var(--win-bg);
+      border-color: var(--win);
+      color: var(--win);
+    }
+
+    .btn-danger {
+      background: var(--loss-bg);
+      border-color: var(--loss);
+      color: var(--loss);
+    }
+
+    .app-tabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 4px;
+      overflow-x: auto;
+    }
+
+    .tab-btn {
+      flex: 1 1 auto;
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .tab-btn.is-active {
+      background: var(--surface-alt);
+      border-color: var(--accent);
+      color: var(--text);
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    @media (min-width: 520px) {
+      .form-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .form-field input,
+    .form-field textarea,
+    .form-field select {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    .form-field input:focus,
+    .form-field textarea:focus,
+    .form-field select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .form-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .form-status {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--win);
+    }
+
+    .form-status.is-error {
+      color: var(--loss);
+    }
+
+    .detail-meta-block {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .detail-notes {
+      margin-top: 4px;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+
+    .danger-card {
+      border-color: rgba(248, 113, 113, 0.35);
+      margin-top: 16px;
+    }
+
+    .danger-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .confirm-box {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .confirm-text {
+      margin: 0 0 10px;
+      font-size: 13px;
+      color: var(--loss);
+      font-weight: 600;
+    }
+
+    .confirm-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .filter-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .filter-card label {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .filter-card select {
+      flex: 1 1 auto;
+      max-width: 280px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .kpi-value {
+      font-size: 28px;
+      font-weight: 800;
+      margin: 4px 0 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .stats-note {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
+    .backup-card-title {
+      margin: 0 0 6px;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .backup-desc {
+      margin: 0 0 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .backup-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .backup-divider {
+      margin: 14px 0;
+      border: 0;
+      border-top: 1px solid var(--border);
+    }
+
+    .file-input {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+
+    .mono-textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      resize: vertical;
+    }
+
+    .manual-copy-box {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .backup-status {
+      margin-top: 10px;
+      min-height: 18px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--win);
+    }
+
+    .backup-status.is-error {
+      color: var(--loss);
+    }
+
+    .container {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+
+    .status-banner {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-title {
+      margin: 18px 0 10px;
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+
+    .match-card {
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .match-card:hover {
+      border-color: var(--accent);
+      background: var(--surface-alt);
+    }
+
+    .match-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .match-date {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .badge-win {
+      background: var(--win-bg);
+      color: var(--win);
+      border: 1px solid rgba(74, 222, 128, 0.35);
+    }
+
+    .badge-loss {
+      background: var(--loss-bg);
+      color: var(--loss);
+      border: 1px solid rgba(248, 113, 113, 0.35);
+    }
+
+    .badge-completed {
+      background: var(--accent-bg);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .badge-incomplete {
+      background: var(--warn-bg);
+      color: var(--warn);
+      border: 1px solid rgba(251, 191, 36, 0.35);
+    }
+
+    .badge-open {
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .set-score-line {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      margin: 4px 0 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: baseline;
+    }
+
+    .set-chip {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 3px 9px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .set-chip small {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+      margin-left: 3px;
+    }
+
+    .match-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .match-people {
+      font-size: 13px;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+
+    .net-pos {
+      color: var(--win);
+      font-weight: 700;
+    }
+
+    .net-neg {
+      color: var(--loss);
+      font-weight: 700;
+    }
+
+    .net-zero {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 36px 20px;
+      color: var(--muted);
+    }
+
+    .empty-state h2 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      color: var(--text);
+    }
+
+    .detail-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    table.stats-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    table.stats-table th,
+    table.stats-table td {
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+    }
+
+    table.stats-table th:first-child,
+    table.stats-table td:first-child {
+      text-align: left;
+    }
+
+    table.stats-table th {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    table.stats-table tr.team-row {
+      background: var(--surface-alt);
+      font-weight: 700;
+    }
+
+    .col-w {
+      color: var(--win);
+      font-weight: 700;
+    }
+
+    .col-ue {
+      color: var(--loss);
+      font-weight: 700;
+    }
+
+    .set-card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .set-card-title {
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .game-block {
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+      margin-top: 10px;
+    }
+
+    .game-block:first-child {
+      border-top: none;
+      padding-top: 0;
+      margin-top: 0;
+    }
+
+    .game-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .point-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .point-pill {
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .point-pill.point-won {
+      border-color: rgba(74, 222, 128, 0.45);
+      background: var(--win-bg);
+    }
+
+    .point-pill.point-lost {
+      border-color: rgba(248, 113, 113, 0.45);
+      background: var(--loss-bg);
+    }
+
+    .point-idx {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .point-score {
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    /* Watch Settings panel */
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .field-group:last-child {
+      margin-bottom: 0;
+    }
+
+    .field-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .field-hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin: 4px 0 0;
+    }
+
+    .select-input {
+      width: 100%;
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    .select-input.has-error {
+      border-color: var(--loss);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .toggle-row input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      accent-color: var(--win);
+      cursor: pointer;
+    }
+
+    .mapping-group-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 12px 0 8px;
+    }
+
+    .mapping-group-label:first-child {
+      margin-top: 0;
+    }
+
+    .mapping-row {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .mapping-gesture {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .notice-box {
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      margin-top: 10px;
+    }
+
+    .notice-error {
+      background: var(--loss-bg);
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      color: var(--loss);
+      font-weight: 600;
+    }
+
+    .notice-warn {
+      background: var(--warn-bg);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: var(--warn);
+    }
+
+    .settings-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .settings-actions .btn {
+      flex: 1;
+      min-width: 140px;
+      padding: 11px 14px;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .sync-status-line {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <h1>Padel Stats</h1>
+      <span class="subtitle">Offline Watch Companion</span>
+    </div>
+    <button type="button" id="btn-refresh" class="btn">Refresh</button>
+  </header>
+
+  <main class="container">
+    <div id="status-banner" class="status-banner">
+      <span id="status-text">Connecting to watch companion...</span>
+      <span id="match-count"></span>
+    </div>
+
+    <nav id="app-tabs" class="app-tabs" role="tablist" aria-label="Companion Views">
+      <button type="button" id="tab-history" class="tab-btn is-active" data-tab="history" role="tab" aria-selected="true">Match History</button>
+      <button type="button" id="tab-stats" class="tab-btn" data-tab="stats" role="tab" aria-selected="false">Aggregate Stats</button>
+      <button type="button" id="tab-settings" class="tab-btn" data-tab="settings" role="tab" aria-selected="false">Watch Settings</button>
+      <button type="button" id="tab-backup" class="tab-btn" data-tab="backup" role="tab" aria-selected="false">Backup &amp; Restore</button>
+    </nav>
+
+    <section id="view-history" data-view="history">
+      <div id="history-list"></div>
+    </section>
+
+    <section id="view-stats" data-view="stats" hidden>
+      <div class="card filter-card">
+        <label for="stats-partner-filter">Partner Filter</label>
+        <select id="stats-partner-filter">
+          <option value="">All Partners</option>
+        </select>
+      </div>
+      <div id="stats-content"></div>
+    </section>
+
+    <section id="view-backup" data-view="backup" hidden>
+      <div class="card">
+        <h2 class="backup-card-title">Export Full Backup (JSON)</h2>
+        <p class="backup-desc">
+          Exports all archived Match Records (including packed &amp; unpacked Point history, Match Status, timestamps, and edited Partner/Opponents/court/notes metadata) for lossless restore.
+        </p>
+        <div class="backup-actions">
+          <button type="button" id="btn-download-json" class="btn btn-primary">Download JSON</button>
+          <button type="button" id="btn-copy-json" class="btn">Copy JSON</button>
+        </div>
+
+        <hr class="backup-divider">
+
+        <h2 class="backup-card-title">Export Summary Table (CSV)</h2>
+        <p class="backup-desc">
+          Exports a spreadsheet-ready flat table of all archived Match Records (date, format, status, set scores, Partner, Opponents, per-outcome totals, Net Differential, and notes).
+        </p>
+        <div class="backup-actions">
+          <button type="button" id="btn-download-csv" class="btn btn-primary">Download CSV</button>
+          <button type="button" id="btn-copy-csv" class="btn">Copy CSV</button>
+        </div>
+
+        <div id="backup-export-status" class="backup-status"></div>
+
+        <div id="backup-manual-copy-box" class="manual-copy-box" hidden>
+          <label class="form-field" for="backup-manual-copy">
+            <span>Manual Copy Fallback (select all &amp; copy)</span>
+            <textarea id="backup-manual-copy" class="mono-textarea" rows="5" readonly></textarea>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="backup-card-title">Restore from JSON Backup</h2>
+        <p class="backup-desc">
+          Validates the backup schema and merges Match Records idempotently by match_id without overwriting or duplicating existing records.
+        </p>
+
+        <label class="form-field" for="input-import-file">
+          <span>Import JSON File</span>
+          <input type="file" id="input-import-file" class="file-input" accept=".json,application/json">
+        </label>
+
+        <hr class="backup-divider">
+
+        <label class="form-field" for="input-paste-json">
+          <span>Paste JSON to Restore</span>
+          <textarea id="input-paste-json" class="mono-textarea" rows="6" placeholder="Paste exported Padel Stats JSON backup here..."></textarea>
+        </label>
+        <div class="form-actions">
+          <button type="button" id="btn-restore-paste" class="btn btn-primary">Restore from Pasted JSON</button>
+          <button type="button" id="btn-clear-paste" class="btn">Clear</button>
+        </div>
+
+        <div id="backup-import-status" class="backup-status"></div>
+      </div>
+    </section>
+
+    <section id="view-detail" hidden>
+      <div class="detail-toolbar">
+        <button type="button" id="btn-back-history" class="btn">&larr; Match History</button>
+        <span id="detail-subtitle" class="match-date"></span>
+      </div>
+      <div id="detail-content"></div>
+
+      <h2 class="section-title">Edit Match Details &amp; Notes</h2>
+      <form id="metadata-form" class="card">
+        <div class="form-grid">
+          <label class="form-field" for="meta-partner">
+            <span>Partner</span>
+            <input type="text" id="meta-partner" name="partner" maxlength="64" placeholder="e.g. Alex">
+          </label>
+          <label class="form-field" for="meta-opponents">
+            <span>Opponents</span>
+            <input type="text" id="meta-opponents" name="opponents" maxlength="64" placeholder="e.g. Marco &amp; Luis">
+          </label>
+          <label class="form-field" for="meta-court">
+            <span>Court / Location</span>
+            <input type="text" id="meta-court" name="court" maxlength="80" placeholder="e.g. Club Padel Court 3">
+          </label>
+        </div>
+        <label class="form-field" for="meta-notes">
+          <span>Notes</span>
+          <textarea id="meta-notes" name="notes" rows="3" maxlength="500" placeholder="Tactics, conditions, reminders..."></textarea>
+        </label>
+        <div class="form-actions">
+          <button type="submit" id="btn-save-metadata" class="btn btn-primary">Save Details</button>
+          <span id="meta-save-status" class="form-status"></span>
+        </div>
+      </form>
+
+      <div class="card danger-card">
+        <div class="danger-row">
+          <div>
+            <strong>Delete Match Record</strong>
+            <div class="match-date">Permanently removes this match from your phone archive.</div>
+          </div>
+          <button type="button" id="btn-delete-match" class="btn btn-danger">Delete</button>
+        </div>
+        <div id="delete-confirm-box" class="confirm-box" hidden>
+          <p class="confirm-text">Permanently delete this Match Record? This cannot be undone.</p>
+          <div class="confirm-actions">
+            <button type="button" id="btn-confirm-delete" class="btn btn-danger">Confirm Delete</button>
+            <button type="button" id="btn-cancel-delete" class="btn">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-settings" hidden>
+      <h2 class="section-title">Default Match Rules</h2>
+      <div class="card">
+        <div class="field-group">
+          <label class="field-label" for="cfg-format">Default Match Format</label>
+          <select id="cfg-format" class="select-input">
+            <option value="0">Best of 3</option>
+            <option value="1">Best of 3 (Super-Tiebreak)</option>
+            <option value="2">Open-Ended</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="cfg-deuce">Default Deuce Rule</label>
+          <select id="cfg-deuce" class="select-input">
+            <option value="0">Golden Point</option>
+            <option value="1">Advantage</option>
+          </select>
+          <p class="field-hint">Applies immediately at 0-0, or on the next Match if points have already been logged.</p>
+        </div>
+      </div>
+
+      <h2 class="section-title">Haptics</h2>
+      <div class="card">
+        <label class="toggle-row" for="cfg-haptics">
+          <span>
+            <span class="field-label">Enable Watch Haptics</span>
+            <span class="field-hint" style="display:block;">Patterns stay bound to the Point Outcome. Turning Off immediately silences all watch vibrations.</span>
+          </span>
+          <input type="checkbox" id="cfg-haptics" checked>
+        </label>
+      </div>
+
+      <h2 class="section-title">Button Mapping</h2>
+      <div class="card">
+        <div class="mapping-group-label">UP Button Gestures</div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-0">UP Single</label>
+          <select id="cfg-map-0" class="select-input"></select>
+        </div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-1">UP Double</label>
+          <select id="cfg-map-1" class="select-input"></select>
+        </div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-2">UP Long</label>
+          <select id="cfg-map-2" class="select-input"></select>
+        </div>
+
+        <div class="mapping-group-label">DOWN Button Gestures</div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-3">DOWN Single</label>
+          <select id="cfg-map-3" class="select-input"></select>
+        </div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-4">DOWN Double</label>
+          <select id="cfg-map-4" class="select-input"></select>
+        </div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-5">DOWN Long</label>
+          <select id="cfg-map-5" class="select-input"></select>
+        </div>
+
+        <p class="field-hint">SELECT (Single: Undo, Long: Match Menu) and BACK (Double: Exit) remain fixed system controls.</p>
+        <div id="cfg-polarity-note" class="notice-box notice-warn" hidden>
+          Cross-polarity Button Mapping active: watch column headers simplify to + WON and - LOST (dropping UP/DN hints).
+        </div>
+        <div id="cfg-validation-error" class="notice-box notice-error" hidden></div>
+
+        <div class="settings-actions">
+          <button type="button" id="btn-save-settings" class="btn btn-primary">Save &amp; Sync to Watch</button>
+          <button type="button" id="btn-reset-settings" class="btn">Reset to Defaults</button>
+        </div>
+        <div id="cfg-sync-status" class="sync-status-line"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function (global) {
+      'use strict';
+
+      var FORMAT_LABELS = {
+        0: 'Best of 3',
+        1: 'Best of 3 (Super-Tiebreak)',
+        2: 'Open-Ended'
+      };
+
+      var DEUCE_LABELS = {
+        0: 'Golden Point',
+        1: 'Advantage'
+      };
+
+      var STATUS_LABELS = {
+        0: 'Completed',
+        1: 'Incomplete',
+        2: 'Open-Ended'
+      };
+
+      var OUTCOME_LABELS = [
+        'Me Winner',
+        'Partner Winner',
+        'Opponents Unforced Error',
+        'Me Unforced Error',
+        'Partner Unforced Error',
+        'Opponents Winner'
+      ];
+
+      var state = {
+        connected: false,
+        activeTab: 'history',
+        matches: [],
+        activeMatchId: null,
+        activeMatch: null,
+        activeDetail: null,
+        selectedPartner: '',
+        aggregateStats: null
+      };
+
+      var settingsState = {
+        loaded: false,
+        settings: {
+          default_format: 0,
+          default_deuce_rule: 0,
+          haptics_enabled: true,
+          button_map: [0, 1, 2, 3, 4, 5]
+        },
+        pendingPush: false
+      };
+
+      var TABS = [
+        { id: 'history', tabElId: 'tab-history', viewElId: 'view-history', onEnter: function () { return refreshHistory(); } },
+        { id: 'stats', tabElId: 'tab-stats', viewElId: 'view-stats', onEnter: function () { return refreshAggregateStats(); } },
+        { id: 'settings', tabElId: 'tab-settings', viewElId: 'view-settings', onEnter: function () { return loadSettings(); } },
+        { id: 'backup', tabElId: 'tab-backup', viewElId: 'view-backup', onEnter: function () { return refreshBackupView(); } }
+      ];
+
+      function escapeHtml(str) {
+        return String(str === null || str === undefined ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function formatTimestamp(ts) {
+        if (!ts || ts <= 0) {
+          return 'Unknown date';
+        }
+        var d = new Date(ts * 1000);
+        if (isNaN(d.getTime())) {
+          return 'Unknown date';
+        }
+        var year = d.getFullYear();
+        var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+          'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        var month = months[d.getMonth()];
+        var day = d.getDate();
+        var hours = String(d.getHours());
+        var mins = String(d.getMinutes());
+        if (hours.length < 2) hours = '0' + hours;
+        if (mins.length < 2) mins = '0' + mins;
+        return month + ' ' + day + ', ' + year + ' · ' + hours + ':' + mins;
+      }
+
+      function formatNetDiff(val) {
+        if (val > 0) return '+' + val;
+        return String(val);
+      }
+
+      function formatAvg(val) {
+        var n = Number(val || 0);
+        return n.toFixed(1);
+      }
+
+      function formatSignedAvg(val) {
+        var n = Number(val || 0);
+        var fixed = n.toFixed(1);
+        if (n > 0) return '+' + fixed;
+        return fixed;
+      }
+
+      function netDiffClass(val) {
+        if (val > 0) return 'net-pos';
+        if (val < 0) return 'net-neg';
+        return 'net-zero';
+      }
+
+      function renderStatusBadges(item) {
+        var parts = [];
+        if (item.status === 0) {
+          parts.push(
+            '<span class="badge ' + (item.our_team_won ? 'badge-win' : 'badge-loss') + '">' +
+              (item.our_team_won ? 'WIN' : 'LOSS') +
+            '</span>'
+          );
+          parts.push('<span class="badge badge-completed">Completed</span>');
+        } else if (item.status === 1) {
+          parts.push('<span class="badge badge-incomplete">Incomplete</span>');
+        } else {
+          parts.push('<span class="badge badge-open">Open-Ended</span>');
+        }
+        return parts.join('');
+      }
+
+      function renderSetChips(sets) {
+        if (!sets || sets.length === 0) {
+          return '<span class="set-chip">0-0</span>';
+        }
+        return sets.map(function (s) {
+          var suffix = s.is_super_tiebreak ? '<small>STB</small>' : (s.is_tiebreak ? '<small>TB</small>' : '');
+          return '<span class="set-chip">' + s.my_games + '-' + s.opp_games + suffix + '</span>';
+        }).join('');
+      }
+
+      function renderStatsTable(stats, netDiff) {
+        var meW = stats[0] || 0;
+        var ptrW = stats[1] || 0;
+        var oppUE = stats[2] || 0;
+        var meUE = stats[3] || 0;
+        var ptrUE = stats[4] || 0;
+        var oppW = stats[5] || 0;
+        var teamW = meW + ptrW;
+        var teamUE = meUE + ptrUE;
+
+        return (
+          '<table class="stats-table">' +
+            '<thead>' +
+              '<tr>' +
+                '<th>Player</th>' +
+                '<th>Winners</th>' +
+                '<th>Unforced Errors</th>' +
+                '<th>Net Differential</th>' +
+              '</tr>' +
+            '</thead>' +
+            '<tbody>' +
+              '<tr>' +
+                '<td>Me</td>' +
+                '<td class="col-w">' + meW + '</td>' +
+                '<td class="col-ue">' + meUE + '</td>' +
+                '<td class="' + netDiffClass(netDiff.me) + '">' + formatNetDiff(netDiff.me) + '</td>' +
+              '</tr>' +
+              '<tr>' +
+                '<td>Partner</td>' +
+                '<td class="col-w">' + ptrW + '</td>' +
+                '<td class="col-ue">' + ptrUE + '</td>' +
+                '<td class="' + netDiffClass(netDiff.partner) + '">' + formatNetDiff(netDiff.partner) + '</td>' +
+              '</tr>' +
+              '<tr>' +
+                '<td>Opponents</td>' +
+                '<td class="col-w">' + oppW + '</td>' +
+                '<td class="col-ue">' + oppUE + '</td>' +
+                '<td class="match-date">--</td>' +
+              '</tr>' +
+              '<tr class="team-row">' +
+                '<td>Our Team</td>' +
+                '<td class="col-w">' + teamW + '</td>' +
+                '<td class="col-ue">' + teamUE + '</td>' +
+                '<td class="' + netDiffClass(netDiff.team) + '">' + formatNetDiff(netDiff.team) + '</td>' +
+              '</tr>' +
+            '</tbody>' +
+          '</table>'
+        );
+      }
+
+      function renderHistory(matches) {
+        var listEl = document.getElementById('history-list');
+        var countEl = document.getElementById('match-count');
+        if (!listEl) return;
+
+        if (countEl) {
+          countEl.textContent = matches.length + (matches.length === 1 ? ' match' : ' matches');
+        }
+
+        if (!matches || matches.length === 0) {
+          listEl.innerHTML =
+            '<div class="card empty-state">' +
+              '<h2>No Match Records Yet</h2>' +
+              '<p>Finish &amp; Save a match on your Pebble Time 2 to sync it here automatically.</p>' +
+            '</div>';
+          return;
+        }
+
+        listEl.innerHTML = matches.map(function (m) {
+          var ts = m.end_timestamp || m.start_timestamp;
+          var peopleLine = '';
+          if (m.partner || m.opponents || m.court) {
+            var bits = [];
+            if (m.partner) bits.push('Partner: ' + escapeHtml(m.partner));
+            if (m.opponents) bits.push('vs ' + escapeHtml(m.opponents));
+            if (m.court) bits.push(escapeHtml(m.court));
+            peopleLine = '<div class="match-people">' + bits.join(' · ') + '</div>';
+          }
+          var fmtLabel = FORMAT_LABELS[m.format] || 'Best of 3';
+          var deuceLabel = DEUCE_LABELS[m.deuce_rule] || 'Golden Point';
+          var teamNet = m.net_diff ? m.net_diff.team : 0;
+
+          return (
+            '<article class="card match-card" data-match-id="' + m.match_id + '">' +
+              '<div class="match-card-top">' +
+                '<span class="match-date">' + escapeHtml(formatTimestamp(ts)) + '</span>' +
+                '<div class="badges">' + renderStatusBadges(m) + '</div>' +
+              '</div>' +
+              '<div class="set-score-line">' + renderSetChips(m.sets) + '</div>' +
+              peopleLine +
+              '<div class="match-meta-row">' +
+                '<span>' + escapeHtml(fmtLabel + ' · ' + deuceLabel) + '</span>' +
+                '<span>' + m.total_points + ' pts · Net <span class="' + netDiffClass(teamNet) + '">' + formatNetDiff(teamNet) + '</span></span>' +
+              '</div>' +
+            '</article>'
+          );
+        }).join('');
+      }
+
+      function renderDetailMetaBlock(match) {
+        var lines = [];
+        if (match.partner) {
+          lines.push('<div><strong>Partner:</strong> ' + escapeHtml(match.partner) + '</div>');
+        }
+        if (match.opponents) {
+          lines.push('<div><strong>Opponents:</strong> ' + escapeHtml(match.opponents) + '</div>');
+        }
+        if (match.court) {
+          lines.push('<div><strong>Court:</strong> ' + escapeHtml(match.court) + '</div>');
+        }
+        if (match.notes) {
+          lines.push('<div class="detail-notes"><strong>Notes:</strong> ' + escapeHtml(match.notes) + '</div>');
+        }
+        if (lines.length === 0) {
+          return '';
+        }
+        return '<div class="detail-meta-block">' + lines.join('') + '</div>';
+      }
+
+      function populateMetadataForm(match) {
+        var partnerEl = document.getElementById('meta-partner');
+        var opponentsEl = document.getElementById('meta-opponents');
+        var courtEl = document.getElementById('meta-court');
+        var notesEl = document.getElementById('meta-notes');
+        var saveStatusEl = document.getElementById('meta-save-status');
+        var confirmBox = document.getElementById('delete-confirm-box');
+
+        if (partnerEl) partnerEl.value = match && match.partner ? match.partner : '';
+        if (opponentsEl) opponentsEl.value = match && match.opponents ? match.opponents : '';
+        if (courtEl) courtEl.value = match && match.court ? match.court : '';
+        if (notesEl) notesEl.value = match && match.notes ? match.notes : '';
+        if (saveStatusEl) {
+          saveStatusEl.textContent = '';
+          saveStatusEl.classList.remove('is-error');
+        }
+        if (confirmBox) confirmBox.hidden = true;
+      }
+
+      function renderDetail(match, detail) {
+        var contentEl = document.getElementById('detail-content');
+        var subtitleEl = document.getElementById('detail-subtitle');
+        if (!contentEl) return;
+
+        var ts = match.end_timestamp || match.start_timestamp;
+        if (subtitleEl) {
+          subtitleEl.textContent = formatTimestamp(ts);
+        }
+
+        var fmtLabel = FORMAT_LABELS[match.format] || 'Best of 3';
+        var deuceLabel = DEUCE_LABELS[match.deuce_rule] || 'Golden Point';
+        var headerSummary = {
+          status: match.status,
+          our_team_won: detail.state.our_team_won
+        };
+
+        var perSetHtml = detail.sets.map(function (s) {
+          var setTag = s.is_super_tiebreak
+            ? ' (Super-Tiebreak)'
+            : (s.is_tiebreak ? ' (Tiebreak)' : '');
+          return (
+            '<div class="card">' +
+              '<div class="set-card-header">' +
+                '<span class="set-card-title">Set ' + s.set_number + setTag + '</span>' +
+                '<span class="set-chip">' + s.my_games + '-' + s.opp_games + '</span>' +
+              '</div>' +
+              renderStatsTable(s.stats, s.net_diff) +
+            '</div>'
+          );
+        }).join('');
+
+        var progressionHtml = detail.sets.map(function (s) {
+          var gamesHtml = s.games.map(function (g) {
+            var gameTitle;
+            if (g.is_super_tiebreak) {
+              gameTitle = 'Super-Tiebreak';
+            } else if (g.is_tiebreak) {
+              gameTitle = 'Tiebreak';
+            } else {
+              gameTitle = 'Game ' + g.game_number;
+            }
+            var winnerText = g.winner === 'our_team'
+              ? 'Our Team'
+              : (g.winner === 'opponents' ? 'Opponents' : 'In Progress');
+
+            var pointsHtml = g.points.map(function (p) {
+              var pillCls = p.our_team_point ? 'point-won' : 'point-lost';
+              var label = OUTCOME_LABELS[p.outcome] || 'Point';
+              return (
+                '<span class="point-pill ' + pillCls + '">' +
+                  '<span class="point-idx">#' + p.index + '</span>' +
+                  '<span>' + escapeHtml(label) + '</span>' +
+                  '<span class="point-score">' + escapeHtml(p.score_after) + '</span>' +
+                '</span>'
+              );
+            }).join('');
+
+            return (
+              '<div class="game-block">' +
+                '<div class="game-header">' +
+                  '<span>' + escapeHtml(gameTitle) + ' · ' + g.my_games_after + '-' + g.opp_games_after + '</span>' +
+                  '<span class="' + (g.winner === 'our_team' ? 'net-pos' : (g.winner === 'opponents' ? 'net-neg' : 'match-date')) + '">' +
+                    escapeHtml(winnerText) +
+                  '</span>' +
+                '</div>' +
+                '<div class="point-list">' + pointsHtml + '</div>' +
+              '</div>'
+            );
+          }).join('');
+
+          return (
+            '<div class="card">' +
+              '<div class="set-card-header">' +
+                '<span class="set-card-title">Set ' + s.set_number + ' Progression</span>' +
+                '<span class="match-date">' + s.total_points + ' pts</span>' +
+              '</div>' +
+              gamesHtml +
+            '</div>'
+          );
+        }).join('');
+
+        contentEl.innerHTML =
+          '<div class="card">' +
+            '<div class="match-card-top">' +
+              '<div class="badges">' + renderStatusBadges(headerSummary) + '</div>' +
+              '<span class="match-date">' + escapeHtml(fmtLabel + ' · ' + deuceLabel) + '</span>' +
+            '</div>' +
+            '<div class="set-score-line">' + renderSetChips(detail.sets) + '</div>' +
+            '<div class="match-meta-row">' +
+              '<span>Status: ' + escapeHtml(STATUS_LABELS[match.status] || 'Incomplete') + '</span>' +
+              '<span>Total Points: ' + detail.total_points + '</span>' +
+            '</div>' +
+            renderDetailMetaBlock(match) +
+          '</div>' +
+          '<h2 class="section-title">Overall Match Stats</h2>' +
+          '<div class="card">' + renderStatsTable(detail.state.stats, detail.net_diff) + '</div>' +
+          '<h2 class="section-title">Per-Set Breakdown</h2>' +
+          perSetHtml +
+          '<h2 class="section-title">Score Progression</h2>' +
+          progressionHtml;
+      }
+
+      function renderPartnerFilterOptions(partners, selectedPartner) {
+        var filterEl = document.getElementById('stats-partner-filter');
+        if (!filterEl) return;
+        var list = Array.isArray(partners) ? partners : [];
+        var optionsHtml = '<option value="">All Partners</option>' + list.map(function (name) {
+          var selAttr = name === selectedPartner ? ' selected' : '';
+          return '<option value="' + escapeHtml(name) + '"' + selAttr + '>' + escapeHtml(name) + '</option>';
+        }).join('');
+        filterEl.innerHTML = optionsHtml;
+        filterEl.value = selectedPartner || '';
+      }
+
+      function renderAggregateStats(stats) {
+        var contentEl = document.getElementById('stats-content');
+        if (!contentEl) return;
+
+        renderPartnerFilterOptions(stats ? stats.partners : [], stats ? stats.selected_partner : '');
+
+        if (!stats || stats.total_matches === 0) {
+          var emptyMsg = stats && stats.selected_partner
+            ? 'No Match Records tagged with Partner ' + escapeHtml(stats.selected_partner) + '.'
+            : 'Save matches from your Pebble Time 2 to track career win rate and per-match stat averages.';
+          contentEl.innerHTML =
+            '<div class="card empty-state">' +
+              '<h2>No Aggregate Stats Yet</h2>' +
+              '<p>' + emptyMsg + '</p>' +
+            '</div>';
+          return;
+        }
+
+        var winRateText = stats.win_rate_pct !== null ? (stats.win_rate_pct.toFixed(1) + '%') : '--';
+        var recordText = stats.completed_matches > 0
+          ? (stats.wins + 'W - ' + stats.losses + 'L')
+          : 'No Completed matches';
+        var statusBreakdown =
+          stats.completed_matches + ' Completed · ' +
+          stats.incomplete_matches + ' Incomplete · ' +
+          stats.open_ended_matches + ' Open-Ended';
+
+        var avg = stats.averages;
+        contentEl.innerHTML =
+          '<div class="kpi-grid">' +
+            '<div class="kpi-card">' +
+              '<div class="kpi-label">Win Rate (Completed)</div>' +
+              '<div class="kpi-value ' + (stats.win_rate !== null && stats.win_rate >= 0.5 ? 'net-pos' : (stats.win_rate !== null ? 'net-neg' : 'net-zero')) + '">' +
+                escapeHtml(winRateText) +
+              '</div>' +
+              '<div class="kpi-sub">' + escapeHtml(recordText) + '</div>' +
+            '</div>' +
+            '<div class="kpi-card">' +
+              '<div class="kpi-label">Matches Counted</div>' +
+              '<div class="kpi-value">' + stats.total_matches + '</div>' +
+              '<div class="kpi-sub">Avg ' + formatAvg(avg.points_per_match) + ' pts / match</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="card">' +
+            '<div class="match-meta-row">' +
+              '<span>' + escapeHtml(statusBreakdown) + '</span>' +
+              '<span>' + escapeHtml(stats.selected_partner ? ('Partner: ' + stats.selected_partner) : 'All Partners') + '</span>' +
+            '</div>' +
+            '<div class="stats-note">Win rate counts Completed matches only. Stat averages include all saved Match Records.</div>' +
+          '</div>' +
+          '<h2 class="section-title">Per-Match Averages</h2>' +
+          '<div class="card">' +
+            '<table class="stats-table">' +
+              '<thead>' +
+                '<tr>' +
+                  '<th>Player</th>' +
+                  '<th>Avg Winners</th>' +
+                  '<th>Avg Unforced Errors</th>' +
+                  '<th>Avg Net Differential</th>' +
+                '</tr>' +
+              '</thead>' +
+              '<tbody>' +
+                '<tr>' +
+                  '<td>Me</td>' +
+                  '<td class="col-w">' + formatAvg(avg.me.winners) + '</td>' +
+                  '<td class="col-ue">' + formatAvg(avg.me.unforced_errors) + '</td>' +
+                  '<td class="' + netDiffClass(avg.me.net_diff) + '">' + formatSignedAvg(avg.me.net_diff) + '</td>' +
+                '</tr>' +
+                '<tr>' +
+                  '<td>Partner</td>' +
+                  '<td class="col-w">' + formatAvg(avg.partner.winners) + '</td>' +
+                  '<td class="col-ue">' + formatAvg(avg.partner.unforced_errors) + '</td>' +
+                  '<td class="' + netDiffClass(avg.partner.net_diff) + '">' + formatSignedAvg(avg.partner.net_diff) + '</td>' +
+                '</tr>' +
+                '<tr>' +
+                  '<td>Opponents</td>' +
+                  '<td class="col-w">' + formatAvg(avg.opponents.winners) + '</td>' +
+                  '<td class="col-ue">' + formatAvg(avg.opponents.unforced_errors) + '</td>' +
+                  '<td class="match-date">--</td>' +
+                '</tr>' +
+                '<tr class="team-row">' +
+                  '<td>Our Team</td>' +
+                  '<td class="col-w">' + formatAvg(avg.team.winners) + '</td>' +
+                  '<td class="col-ue">' + formatAvg(avg.team.unforced_errors) + '</td>' +
+                  '<td class="' + netDiffClass(avg.team.net_diff) + '">' + formatSignedAvg(avg.team.net_diff) + '</td>' +
+                '</tr>' +
+              '</tbody>' +
+            '</table>' +
+          '</div>';
+      }
+
+      function setStatusText(text) {
+        var el = document.getElementById('status-text');
+        if (el) el.textContent = text;
+      }
+
+      function applyVisibleTab(tabId) {
+        var detailView = document.getElementById('view-detail');
+        if (detailView) detailView.hidden = true;
+        state.activeMatchId = null;
+        state.activeMatch = null;
+        state.activeDetail = null;
+        state.activeTab = tabId;
+
+        var i;
+        for (i = 0; i < TABS.length; i += 1) {
+          var t = TABS[i];
+          var isCurrent = t.id === tabId;
+          var tabEl = document.getElementById(t.tabElId);
+          var viewEl = document.getElementById(t.viewElId);
+          if (viewEl) viewEl.hidden = !isCurrent;
+          if (tabEl) {
+            tabEl.classList.toggle('is-active', isCurrent);
+            tabEl.setAttribute('aria-selected', isCurrent ? 'true' : 'false');
+          }
+        }
+      }
+
+      function switchTab(tabId) {
+        var matched = null;
+        var i;
+        for (i = 0; i < TABS.length; i += 1) {
+          if (TABS[i].id === tabId) {
+            matched = TABS[i];
+            break;
+          }
+        }
+        if (!matched) {
+          return Promise.resolve(null);
+        }
+        applyVisibleTab(matched.id);
+        if (typeof matched.onEnter === 'function') {
+          return matched.onEnter();
+        }
+        return Promise.resolve(null);
+      }
+
+      function showHistory() {
+        applyVisibleTab('history');
+      }
+
+      function showDetailView() {
+        var i;
+        for (i = 0; i < TABS.length; i += 1) {
+          var viewEl = document.getElementById(TABS[i].viewElId);
+          if (viewEl) viewEl.hidden = true;
+        }
+        var detailView = document.getElementById('view-detail');
+        if (detailView) detailView.hidden = false;
+      }
+
+      function sendToPkjs(payload) {
+        if (!global.Pebble || typeof global.Pebble.sendMessage !== 'function') {
+          return Promise.resolve({ ok: false, error: 'Pebble bridge unavailable' });
+        }
+        return global.Pebble.sendMessage('pkjs', payload);
+      }
+
+      function refreshHistory() {
+        setStatusText('Loading Match History...');
+        return sendToPkjs({ type: 'get_matches' }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setStatusText('Error loading matches: ' + (reply && reply.error ? reply.error : 'Unknown error'));
+            return reply;
+          }
+          state.matches = reply.matches || [];
+          renderHistory(state.matches);
+          setStatusText('Synced with watch companion');
+          return reply;
+        });
+      }
+
+      function refreshAggregateStats(partnerOverride) {
+        if (partnerOverride !== undefined) {
+          state.selectedPartner = typeof partnerOverride === 'string' ? partnerOverride : '';
+        }
+        setStatusText('Loading Aggregate Stats...');
+        return sendToPkjs({
+          type: 'get_aggregate_stats',
+          partner: state.selectedPartner
+        }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setStatusText('Error loading stats: ' + (reply && reply.error ? reply.error : 'Unknown error'));
+            return reply;
+          }
+          var stats = reply.stats;
+          if (state.selectedPartner && stats && Array.isArray(stats.partners) &&
+              stats.partners.indexOf(state.selectedPartner) === -1) {
+            state.selectedPartner = '';
+            return refreshAggregateStats('');
+          }
+          state.aggregateStats = stats;
+          renderAggregateStats(stats);
+          setStatusText('Viewing Aggregate Stats');
+          return reply;
+        });
+      }
+
+      function setPartnerFilter(partner) {
+        return refreshAggregateStats(partner);
+      }
+
+      function refreshBackupView() {
+        setStatusText('Backup & Restore');
+        return Promise.resolve(null);
+      }
+
+      function setBackupStatus(elId, message, isError) {
+        var el = document.getElementById(elId);
+        if (!el) return;
+        el.textContent = message || '';
+        el.classList.toggle('is-error', Boolean(isError));
+      }
+
+      function showManualCopyBox(text) {
+        var box = document.getElementById('backup-manual-copy-box');
+        var ta = document.getElementById('backup-manual-copy');
+        if (ta) {
+          ta.value = text;
+          if (typeof ta.focus === 'function') ta.focus();
+          if (typeof ta.select === 'function') ta.select();
+        }
+        if (box) {
+          box.hidden = false;
+        }
+      }
+
+      function hideManualCopyBox() {
+        var box = document.getElementById('backup-manual-copy-box');
+        if (box) box.hidden = true;
+      }
+
+      function triggerFileDownload(filename, mimeType, content) {
+        if (typeof document.createElement !== 'function') {
+          return false;
+        }
+        var link = document.createElement('a');
+        var usedBlobUrl = false;
+        var url = '';
+        try {
+          if (typeof global.Blob === 'function' && global.URL && typeof global.URL.createObjectURL === 'function') {
+            var blob = new global.Blob([content], { type: mimeType || 'application/octet-stream' });
+            url = global.URL.createObjectURL(blob);
+            usedBlobUrl = true;
+          } else {
+            url = 'data:' + (mimeType || 'text/plain;charset=utf-8') + ',' + encodeURIComponent(content);
+          }
+          link.href = url;
+          link.download = filename;
+          if (document.body && typeof document.body.appendChild === 'function') {
+            document.body.appendChild(link);
+          }
+          if (typeof link.click === 'function') {
+            link.click();
+          }
+          if (document.body && typeof document.body.removeChild === 'function') {
+            document.body.removeChild(link);
+          }
+          if (usedBlobUrl && global.URL && typeof global.URL.revokeObjectURL === 'function') {
+            var revokeUrl = url;
+            if (typeof global.setTimeout === 'function') {
+              global.setTimeout(function () {
+                global.URL.revokeObjectURL(revokeUrl);
+              }, 1000);
+            } else {
+              global.URL.revokeObjectURL(revokeUrl);
+            }
+          }
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function fallbackExecCommandCopy(text) {
+        if (typeof document.createElement !== 'function' ||
+            !document.body ||
+            typeof document.body.appendChild !== 'function' ||
+            typeof document.execCommand !== 'function') {
+          return false;
+        }
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        if (ta.style) {
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+        }
+        document.body.appendChild(ta);
+        var ok = false;
+        try {
+          if (typeof ta.focus === 'function') ta.focus();
+          if (typeof ta.select === 'function') ta.select();
+          if (typeof ta.setSelectionRange === 'function') {
+            ta.setSelectionRange(0, text.length);
+          }
+          ok = Boolean(document.execCommand('copy'));
+        } catch (e) {
+          ok = false;
+        }
+        if (typeof document.body.removeChild === 'function') {
+          document.body.removeChild(ta);
+        }
+        return ok;
+      }
+
+      function copyTextToClipboard(text) {
+        if (global.navigator && global.navigator.clipboard &&
+            typeof global.navigator.clipboard.writeText === 'function') {
+          return Promise.resolve().then(function () {
+            return global.navigator.clipboard.writeText(text);
+          }).then(function () {
+            return { copied: true, method: 'clipboard' };
+          }, function () {
+            if (fallbackExecCommandCopy(text)) {
+              return { copied: true, method: 'execCommand' };
+            }
+            return { copied: false, method: 'manual' };
+          });
+        }
+        if (fallbackExecCommandCopy(text)) {
+          return Promise.resolve({ copied: true, method: 'execCommand' });
+        }
+        return Promise.resolve({ copied: false, method: 'manual' });
+      }
+
+      function runExport(messageType, label, mode) {
+        hideManualCopyBox();
+        return sendToPkjs({ type: messageType }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            var errMsg = reply && reply.error ? reply.error : 'Export failed';
+            setBackupStatus('backup-export-status', errMsg, true);
+            return reply;
+          }
+          var countLabel = reply.match_count + (reply.match_count === 1 ? ' match' : ' matches');
+          if (mode === 'download') {
+            var ok = triggerFileDownload(reply.filename, reply.mime_type, reply.content);
+            if (ok) {
+              setBackupStatus('backup-export-status', 'Downloaded ' + label + ' (' + countLabel + '): ' + reply.filename, false);
+            } else {
+              showManualCopyBox(reply.content);
+              setBackupStatus('backup-export-status', 'File download blocked in WebView — copy ' + label + ' below.', false);
+            }
+            return reply;
+          }
+          return copyTextToClipboard(reply.content).then(function (copyRes) {
+            if (copyRes.copied) {
+              setBackupStatus('backup-export-status', 'Copied ' + label + ' (' + countLabel + ') to clipboard.', false);
+            } else {
+              showManualCopyBox(reply.content);
+              setBackupStatus('backup-export-status', 'Clipboard blocked in WebView — copy ' + label + ' manually below.', false);
+            }
+            return reply;
+          });
+        });
+      }
+
+      function downloadJsonBackup() {
+        return runExport('export_json', 'JSON backup', 'download');
+      }
+
+      function copyJsonBackup() {
+        return runExport('export_json', 'JSON backup', 'copy');
+      }
+
+      function downloadCsvExport() {
+        return runExport('export_csv', 'CSV summary', 'download');
+      }
+
+      function copyCsvExport() {
+        return runExport('export_csv', 'CSV summary', 'copy');
+      }
+
+      function importJsonBackup(rawJson) {
+        return sendToPkjs({ type: 'import_json', json: rawJson }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            var errMsg = reply && reply.error ? reply.error : 'Invalid backup JSON.';
+            setBackupStatus('backup-import-status', 'Restore failed: ' + errMsg, true);
+            setStatusText('Restore failed');
+            return reply;
+          }
+          var summaryMsg = 'Restored ' + reply.imported +
+            (reply.imported === 1 ? ' match' : ' matches') +
+            ' (' + reply.skipped + ' duplicate' + (reply.skipped === 1 ? '' : 's') +
+            ' skipped, ' + reply.total + ' total).';
+          setBackupStatus('backup-import-status', summaryMsg, false);
+          return Promise.all([refreshHistory(), refreshAggregateStats()]).then(function () {
+            setStatusText(summaryMsg);
+            return reply;
+          });
+        });
+      }
+
+      function readFileAsText(file) {
+        if (!file) {
+          return Promise.reject(new Error('No file selected.'));
+        }
+        if (typeof file.text === 'function') {
+          return file.text();
+        }
+        if (typeof global.FileReader === 'function') {
+          return new Promise(function (resolve, reject) {
+            var reader = new global.FileReader();
+            reader.onload = function () { resolve(String(reader.result || '')); };
+            reader.onerror = function () { reject(new Error('Could not read file.')); };
+            reader.readAsText(file);
+          });
+        }
+        return Promise.reject(new Error('File reading is not supported in this WebView. Use Paste JSON instead.'));
+      }
+
+      function openMatchDetail(matchId) {
+        var id = Number(matchId);
+        state.activeMatchId = id;
+        setStatusText('Loading Match Detail...');
+        return sendToPkjs({ type: 'get_match_detail', match_id: id }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setStatusText('Could not load match detail');
+            return reply;
+          }
+          state.activeMatch = reply.match;
+          state.activeDetail = reply.detail;
+          renderDetail(reply.match, reply.detail);
+          populateMetadataForm(reply.match);
+          showDetailView();
+          setStatusText('Viewing Match Detail');
+          return reply;
+        });
+      }
+
+      function saveActiveMetadata() {
+        if (state.activeMatchId === null) {
+          return Promise.resolve({ ok: false, error: 'No active match' });
+        }
+        var partnerEl = document.getElementById('meta-partner');
+        var opponentsEl = document.getElementById('meta-opponents');
+        var courtEl = document.getElementById('meta-court');
+        var notesEl = document.getElementById('meta-notes');
+        var saveStatusEl = document.getElementById('meta-save-status');
+
+        var payload = {
+          type: 'update_match_metadata',
+          match_id: state.activeMatchId,
+          partner: partnerEl ? partnerEl.value : '',
+          opponents: opponentsEl ? opponentsEl.value : '',
+          court: courtEl ? courtEl.value : '',
+          notes: notesEl ? notesEl.value : ''
+        };
+
+        return sendToPkjs(payload).then(function (reply) {
+          if (!reply || !reply.ok) {
+            if (saveStatusEl) {
+              saveStatusEl.textContent = 'Save failed';
+              saveStatusEl.classList.add('is-error');
+            }
+            return reply;
+          }
+          state.activeMatch = reply.match;
+          if (state.activeDetail) {
+            renderDetail(reply.match, state.activeDetail);
+          }
+          if (partnerEl) partnerEl.value = reply.match.partner || '';
+          if (opponentsEl) opponentsEl.value = reply.match.opponents || '';
+          if (courtEl) courtEl.value = reply.match.court || '';
+          if (notesEl) notesEl.value = reply.match.notes || '';
+          if (saveStatusEl) {
+            saveStatusEl.textContent = 'Saved';
+            saveStatusEl.classList.remove('is-error');
+          }
+
+          // Update Match History list immediately so returning shows new Partner/Opponents
+          var updatedSummary = reply.summary;
+          if (updatedSummary) {
+            var replaced = false;
+            var i;
+            for (i = 0; i < state.matches.length; i += 1) {
+              if (state.matches[i].match_id === updatedSummary.match_id) {
+                state.matches[i] = updatedSummary;
+                replaced = true;
+                break;
+              }
+            }
+            if (!replaced) {
+              state.matches.unshift(updatedSummary);
+            }
+            renderHistory(state.matches);
+          }
+          setStatusText('Match details saved');
+          return reply;
+        });
+      }
+
+      function deleteActiveMatch() {
+        if (state.activeMatchId === null) {
+          return Promise.resolve({ ok: false, error: 'No active match' });
+        }
+        var targetId = state.activeMatchId;
+        return sendToPkjs({ type: 'delete_match', match_id: targetId }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setStatusText('Could not delete match');
+            return reply;
+          }
+          var confirmBox = document.getElementById('delete-confirm-box');
+          if (confirmBox) confirmBox.hidden = true;
+          applyVisibleTab('history');
+          return Promise.all([refreshHistory(), refreshAggregateStats()]).then(function () {
+            setStatusText('Match Record deleted');
+            return reply;
+          });
+        });
+      }
+
+      function setSyncStatus(text) {
+        var el = document.getElementById('cfg-sync-status');
+        if (el) el.textContent = text;
+      }
+
+      function populateButtonMapOptions() {
+        var optionsHtml = OUTCOME_LABELS.map(function (label, idx) {
+          var polarity = idx < 3 ? ' (+ Won)' : ' (- Lost)';
+          return '<option value="' + idx + '">' + escapeHtml(label + polarity) + '</option>';
+        }).join('');
+        for (var i = 0; i < 6; i += 1) {
+          var sel = document.getElementById('cfg-map-' + i);
+          if (sel) {
+            sel.innerHTML = optionsHtml;
+          }
+        }
+      }
+
+      function readButtonMapFromForm() {
+        var map = [];
+        for (var i = 0; i < 6; i += 1) {
+          var sel = document.getElementById('cfg-map-' + i);
+          map.push(sel ? Number(sel.value) : i);
+        }
+        return map;
+      }
+
+      function mappingCrossesPolarity(map) {
+        for (var i = 0; i < 3; i += 1) {
+          if (map[i] >= 3) return true;
+        }
+        for (var j = 3; j < 6; j += 1) {
+          if (map[j] < 3) return true;
+        }
+        return false;
+      }
+
+      function validateSettingsForm() {
+        var map = readButtonMapFromForm();
+        var counts = [0, 0, 0, 0, 0, 0];
+        for (var i = 0; i < 6; i += 1) {
+          var v = map[i];
+          if (!Number.isInteger(v) || v < 0 || v > 5) {
+            return { valid: false, error: 'Invalid Point Outcome selected.', map: map };
+          }
+          counts[v] += 1;
+        }
+
+        var duplicates = [];
+        var missing = [];
+        for (var o = 0; o < 6; o += 1) {
+          if (counts[o] > 1) duplicates.push(OUTCOME_LABELS[o]);
+          if (counts[o] === 0) missing.push(OUTCOME_LABELS[o]);
+        }
+
+        var errEl = document.getElementById('cfg-validation-error');
+        var polEl = document.getElementById('cfg-polarity-note');
+        var saveBtn = document.getElementById('btn-save-settings');
+
+        for (var k = 0; k < 6; k += 1) {
+          var sel = document.getElementById('cfg-map-' + k);
+          if (sel) {
+            sel.classList.toggle('has-error', counts[map[k]] > 1);
+          }
+        }
+
+        if (duplicates.length > 0 || missing.length > 0) {
+          var msg = 'Each Point Outcome must be mapped once. Duplicate: ' +
+            duplicates.join(', ') + ' · Unmapped: ' + missing.join(', ') + '.';
+          if (errEl) {
+            errEl.textContent = msg;
+            errEl.hidden = false;
+          }
+          if (polEl) polEl.hidden = true;
+          if (saveBtn) saveBtn.disabled = true;
+          return { valid: false, error: msg, map: map };
+        }
+
+        if (errEl) {
+          errEl.textContent = '';
+          errEl.hidden = true;
+        }
+        if (polEl) {
+          polEl.hidden = !mappingCrossesPolarity(map);
+        }
+        if (saveBtn) saveBtn.disabled = false;
+        return { valid: true, error: null, map: map };
+      }
+
+      function populateForm(settings, pendingPush) {
+        if (!settings) return;
+        settingsState.settings = {
+          default_format: Number(settings.default_format) || 0,
+          default_deuce_rule: Number(settings.default_deuce_rule) || 0,
+          haptics_enabled: Boolean(settings.haptics_enabled),
+          button_map: Array.isArray(settings.button_map) ? settings.button_map.slice(0, 6) : [0, 1, 2, 3, 4, 5]
+        };
+        settingsState.pendingPush = Boolean(pendingPush);
+
+        var fmtEl = document.getElementById('cfg-format');
+        var deuceEl = document.getElementById('cfg-deuce');
+        var hapEl = document.getElementById('cfg-haptics');
+        if (fmtEl) fmtEl.value = String(settingsState.settings.default_format);
+        if (deuceEl) deuceEl.value = String(settingsState.settings.default_deuce_rule);
+        if (hapEl) hapEl.checked = settingsState.settings.haptics_enabled;
+
+        for (var i = 0; i < 6; i += 1) {
+          var sel = document.getElementById('cfg-map-' + i);
+          if (sel) sel.value = String(settingsState.settings.button_map[i]);
+        }
+
+        validateSettingsForm();
+        if (settingsState.pendingPush) {
+          setSyncStatus('Saved locally — pending sync when watch connects.');
+        } else {
+          setSyncStatus('Synced to watch.');
+        }
+      }
+
+      function loadSettings() {
+        setStatusText('Loading Watch Settings...');
+        return sendToPkjs({ type: 'get_settings' }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setSyncStatus('Could not load settings.');
+            setStatusText('Error loading Watch Settings');
+            return reply;
+          }
+          settingsState.loaded = true;
+          populateForm(reply.settings, reply.pending_push);
+          setStatusText('Watch Settings');
+          return reply;
+        });
+      }
+
+      function saveSettings() {
+        var check = validateSettingsForm();
+        if (!check.valid) {
+          return Promise.resolve({ ok: false, error: check.error });
+        }
+        var fmtEl = document.getElementById('cfg-format');
+        var deuceEl = document.getElementById('cfg-deuce');
+        var hapEl = document.getElementById('cfg-haptics');
+        var payload = {
+          default_format: fmtEl ? Number(fmtEl.value) : 0,
+          default_deuce_rule: deuceEl ? Number(deuceEl.value) : 0,
+          haptics_enabled: hapEl ? Boolean(hapEl.checked) : true,
+          button_map: check.map
+        };
+        setSyncStatus('Saving & syncing to watch...');
+        return sendToPkjs({ type: 'save_settings', settings: payload }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            var errEl = document.getElementById('cfg-validation-error');
+            if (errEl) {
+              errEl.textContent = (reply && reply.error) ? reply.error : 'Failed to save settings.';
+              errEl.hidden = false;
+            }
+            setSyncStatus('Save failed.');
+            return reply;
+          }
+          populateForm(reply.settings, reply.pending_push);
+          if (reply.pushed) {
+            setSyncStatus('Settings saved & synced to watch.');
+          } else {
+            setSyncStatus('Settings saved — will sync when watch connects.');
+          }
+          return reply;
+        });
+      }
+
+      function resetSettings() {
+        setSyncStatus('Resetting to defaults...');
+        return sendToPkjs({ type: 'reset_settings' }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setSyncStatus('Reset failed.');
+            return reply;
+          }
+          populateForm(reply.settings, reply.pending_push);
+          if (reply.pushed) {
+            setSyncStatus('Defaults restored & synced to watch.');
+          } else {
+            setSyncStatus('Defaults restored — will sync when watch connects.');
+          }
+          return reply;
+        });
+      }
+
+      function showSettings() {
+        return switchTab('settings');
+      }
+
+      function bindDomEvents() {
+        var refreshBtn = document.getElementById('btn-refresh');
+        if (refreshBtn) {
+          refreshBtn.addEventListener('click', function () {
+            if (state.activeMatchId !== null) {
+              openMatchDetail(state.activeMatchId);
+            } else if (state.activeTab === 'stats') {
+              refreshAggregateStats();
+            } else if (state.activeTab === 'settings') {
+              loadSettings();
+            } else if (state.activeTab === 'backup') {
+              refreshHistory();
+            } else {
+              refreshHistory();
+            }
+          });
+        }
+
+        var i;
+        for (i = 0; i < TABS.length; i += 1) {
+          (function (tab) {
+            var tabEl = document.getElementById(tab.tabElId);
+            if (tabEl) {
+              tabEl.addEventListener('click', function () {
+                switchTab(tab.id);
+              });
+            }
+          })(TABS[i]);
+        }
+
+        var backBtn = document.getElementById('btn-back-history');
+        if (backBtn) {
+          backBtn.addEventListener('click', function () {
+            showHistory();
+            setStatusText('Synced with watch companion');
+          });
+        }
+
+        var historyList = document.getElementById('history-list');
+        if (historyList) {
+          historyList.addEventListener('click', function (event) {
+            var target = event && event.target;
+            while (target && target !== historyList) {
+              if (target.getAttribute && target.getAttribute('data-match-id')) {
+                openMatchDetail(target.getAttribute('data-match-id'));
+                return;
+              }
+              target = target.parentNode;
+            }
+          });
+        }
+
+        var metadataForm = document.getElementById('metadata-form');
+        if (metadataForm) {
+          metadataForm.addEventListener('submit', function (event) {
+            if (event && typeof event.preventDefault === 'function') {
+              event.preventDefault();
+            }
+            saveActiveMetadata();
+          });
+        }
+
+        var deleteBtn = document.getElementById('btn-delete-match');
+        var confirmBox = document.getElementById('delete-confirm-box');
+        var confirmDeleteBtn = document.getElementById('btn-confirm-delete');
+        var cancelDeleteBtn = document.getElementById('btn-cancel-delete');
+
+        if (deleteBtn && confirmBox) {
+          deleteBtn.addEventListener('click', function () {
+            confirmBox.hidden = false;
+          });
+        }
+        if (cancelDeleteBtn && confirmBox) {
+          cancelDeleteBtn.addEventListener('click', function () {
+            confirmBox.hidden = true;
+          });
+        }
+        if (confirmDeleteBtn) {
+          confirmDeleteBtn.addEventListener('click', function () {
+            deleteActiveMatch();
+          });
+        }
+
+        var partnerFilter = document.getElementById('stats-partner-filter');
+        if (partnerFilter) {
+          partnerFilter.addEventListener('change', function (event) {
+            var val = event && event.target ? event.target.value : partnerFilter.value;
+            setPartnerFilter(val);
+          });
+        }
+
+        var btnDownloadJson = document.getElementById('btn-download-json');
+        if (btnDownloadJson) {
+          btnDownloadJson.addEventListener('click', function () {
+            downloadJsonBackup();
+          });
+        }
+
+        var btnCopyJson = document.getElementById('btn-copy-json');
+        if (btnCopyJson) {
+          btnCopyJson.addEventListener('click', function () {
+            copyJsonBackup();
+          });
+        }
+
+        var btnDownloadCsv = document.getElementById('btn-download-csv');
+        if (btnDownloadCsv) {
+          btnDownloadCsv.addEventListener('click', function () {
+            downloadCsvExport();
+          });
+        }
+
+        var btnCopyCsv = document.getElementById('btn-copy-csv');
+        if (btnCopyCsv) {
+          btnCopyCsv.addEventListener('click', function () {
+            copyCsvExport();
+          });
+        }
+
+        var btnRestorePaste = document.getElementById('btn-restore-paste');
+        if (btnRestorePaste) {
+          btnRestorePaste.addEventListener('click', function () {
+            var pasteEl = document.getElementById('input-paste-json');
+            importJsonBackup(pasteEl ? pasteEl.value : '');
+          });
+        }
+
+        var btnClearPaste = document.getElementById('btn-clear-paste');
+        if (btnClearPaste) {
+          btnClearPaste.addEventListener('click', function () {
+            var pasteEl = document.getElementById('input-paste-json');
+            if (pasteEl) pasteEl.value = '';
+            setBackupStatus('backup-import-status', '', false);
+          });
+        }
+
+        var inputImportFile = document.getElementById('input-import-file');
+        if (inputImportFile) {
+          inputImportFile.addEventListener('change', function (event) {
+            var target = event && event.target ? event.target : inputImportFile;
+            var file = target && target.files && target.files.length > 0 ? target.files[0] : null;
+            if (!file) return;
+            readFileAsText(file).then(function (text) {
+              if (target) target.value = '';
+              return importJsonBackup(text);
+            }).catch(function (err) {
+              if (target) target.value = '';
+              var msg = err && err.message ? err.message : 'Could not read selected file.';
+              setBackupStatus('backup-import-status', 'Restore failed: ' + msg, true);
+            });
+          });
+        }
+
+        for (i = 0; i < 6; i += 1) {
+          var sel = document.getElementById('cfg-map-' + i);
+          if (sel) {
+            sel.addEventListener('change', function () {
+              validateSettingsForm();
+            });
+          }
+        }
+
+        var saveSettingsBtn = document.getElementById('btn-save-settings');
+        if (saveSettingsBtn) {
+          saveSettingsBtn.addEventListener('click', function () {
+            saveSettings();
+          });
+        }
+
+        var resetSettingsBtn = document.getElementById('btn-reset-settings');
+        if (resetSettingsBtn) {
+          resetSettingsBtn.addEventListener('click', function () {
+            resetSettings();
+          });
+        }
+      }
+
+      function onPkjsReady() {
+        if (!state.connected) {
+          state.connected = true;
+          refreshHistory();
+        }
+      }
+
+      function initBridge() {
+        populateButtonMapOptions();
+        applyVisibleTab('history');
+        var confirmBox = document.getElementById('delete-confirm-box');
+        if (confirmBox) confirmBox.hidden = true;
+        hideManualCopyBox();
+        bindDomEvents();
+
+        if (!global.Pebble || typeof global.Pebble.addEventListener !== 'function') {
+          setStatusText('Open inside the Core Pebble app to connect.');
+          renderHistory([]);
+          renderAggregateStats(null);
+          return;
+        }
+
+        global.Pebble.addEventListener('ready', function (event) {
+          if (event && event.target && event.target !== 'pkjs') {
+            return;
+          }
+          onPkjsReady();
+        });
+
+        if (typeof global.Pebble.readyTargets === 'function') {
+          var readyTargets = global.Pebble.readyTargets();
+          if (Array.isArray(readyTargets) && readyTargets.indexOf('pkjs') >= 0) {
+            onPkjsReady();
+          }
+        }
+
+        global.Pebble.addEventListener('message', function (event) {
+          var data = event && event.data ? event.data : null;
+          if (!data) return;
+          if (data.type === 'matches_updated') {
+            refreshHistory();
+            if (state.activeTab === 'stats') {
+              refreshAggregateStats();
+            }
+          } else if (data.type === 'settings_updated' && data.settings) {
+            populateForm(data.settings, Boolean(data.pending_push));
+          }
+        });
+      }
+
+      global.PadelCompanion = {
+        refreshHistory: refreshHistory,
+        refreshAggregateStats: refreshAggregateStats,
+        setPartnerFilter: setPartnerFilter,
+        switchTab: switchTab,
+        openMatchDetail: openMatchDetail,
+        saveActiveMetadata: saveActiveMetadata,
+        deleteActiveMatch: deleteActiveMatch,
+        downloadJsonBackup: downloadJsonBackup,
+        copyJsonBackup: copyJsonBackup,
+        downloadCsvExport: downloadCsvExport,
+        copyCsvExport: copyCsvExport,
+        importJsonBackup: importJsonBackup,
+        showHistory: showHistory,
+        showSettings: showSettings,
+        loadSettings: loadSettings,
+        saveSettings: saveSettings,
+        resetSettings: resetSettings,
+        validateSettingsForm: validateSettingsForm,
+        getState: function () { return state; }
+      };
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initBridge);
+      } else {
+        initBridge();
+      }
+    })(window);
+  </script>
+</body>
+</html>
