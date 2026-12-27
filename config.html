@@ -89,6 +89,214 @@
       color: var(--win);
     }
 
+    .btn-danger {
+      background: var(--loss-bg);
+      border-color: var(--loss);
+      color: var(--loss);
+    }
+
+    .app-tabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 4px;
+      overflow-x: auto;
+    }
+
+    .tab-btn {
+      flex: 1 1 auto;
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .tab-btn.is-active {
+      background: var(--surface-alt);
+      border-color: var(--accent);
+      color: var(--text);
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    @media (min-width: 520px) {
+      .form-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .form-field input,
+    .form-field textarea,
+    .form-field select {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    .form-field input:focus,
+    .form-field textarea:focus,
+    .form-field select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .form-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .form-status {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--win);
+    }
+
+    .form-status.is-error {
+      color: var(--loss);
+    }
+
+    .detail-meta-block {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .detail-notes {
+      margin-top: 4px;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+
+    .danger-card {
+      border-color: rgba(248, 113, 113, 0.35);
+      margin-top: 16px;
+    }
+
+    .danger-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .confirm-box {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .confirm-text {
+      margin: 0 0 10px;
+      font-size: 13px;
+      color: var(--loss);
+      font-weight: 600;
+    }
+
+    .confirm-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .filter-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .filter-card label {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .filter-card select {
+      flex: 1 1 auto;
+      max-width: 280px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .kpi-value {
+      font-size: 28px;
+      font-weight: 800;
+      margin: 4px 0 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .stats-note {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
     .container {
       max-width: 680px;
       margin: 0 auto;
@@ -402,8 +610,23 @@
       <span id="match-count"></span>
     </div>
 
-    <section id="view-history">
+    <nav id="app-tabs" class="app-tabs" role="tablist" aria-label="Companion Views">
+      <button type="button" id="tab-history" class="tab-btn is-active" data-tab="history" role="tab" aria-selected="true">Match History</button>
+      <button type="button" id="tab-stats" class="tab-btn" data-tab="stats" role="tab" aria-selected="false">Aggregate Stats</button>
+    </nav>
+
+    <section id="view-history" data-view="history">
       <div id="history-list"></div>
+    </section>
+
+    <section id="view-stats" data-view="stats" hidden>
+      <div class="card filter-card">
+        <label for="stats-partner-filter">Partner Filter</label>
+        <select id="stats-partner-filter">
+          <option value="">All Partners</option>
+        </select>
+      </div>
+      <div id="stats-content"></div>
     </section>
 
     <section id="view-detail" hidden>
@@ -412,6 +635,49 @@
         <span id="detail-subtitle" class="match-date"></span>
       </div>
       <div id="detail-content"></div>
+
+      <h2 class="section-title">Edit Match Details &amp; Notes</h2>
+      <form id="metadata-form" class="card">
+        <div class="form-grid">
+          <label class="form-field" for="meta-partner">
+            <span>Partner</span>
+            <input type="text" id="meta-partner" name="partner" maxlength="64" placeholder="e.g. Alex">
+          </label>
+          <label class="form-field" for="meta-opponents">
+            <span>Opponents</span>
+            <input type="text" id="meta-opponents" name="opponents" maxlength="64" placeholder="e.g. Marco &amp; Luis">
+          </label>
+          <label class="form-field" for="meta-court">
+            <span>Court / Location</span>
+            <input type="text" id="meta-court" name="court" maxlength="80" placeholder="e.g. Club Padel Court 3">
+          </label>
+        </div>
+        <label class="form-field" for="meta-notes">
+          <span>Notes</span>
+          <textarea id="meta-notes" name="notes" rows="3" maxlength="500" placeholder="Tactics, conditions, reminders..."></textarea>
+        </label>
+        <div class="form-actions">
+          <button type="submit" id="btn-save-metadata" class="btn btn-primary">Save Details</button>
+          <span id="meta-save-status" class="form-status"></span>
+        </div>
+      </form>
+
+      <div class="card danger-card">
+        <div class="danger-row">
+          <div>
+            <strong>Delete Match Record</strong>
+            <div class="match-date">Permanently removes this match from your phone archive.</div>
+          </div>
+          <button type="button" id="btn-delete-match" class="btn btn-danger">Delete</button>
+        </div>
+        <div id="delete-confirm-box" class="confirm-box" hidden>
+          <p class="confirm-text">Permanently delete this Match Record? This cannot be undone.</p>
+          <div class="confirm-actions">
+            <button type="button" id="btn-confirm-delete" class="btn btn-danger">Confirm Delete</button>
+            <button type="button" id="btn-cancel-delete" class="btn">Cancel</button>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -447,9 +713,19 @@
 
       var state = {
         connected: false,
+        activeTab: 'history',
         matches: [],
-        activeMatchId: null
+        activeMatchId: null,
+        activeMatch: null,
+        activeDetail: null,
+        selectedPartner: '',
+        aggregateStats: null
       };
+
+      var TABS = [
+        { id: 'history', tabElId: 'tab-history', viewElId: 'view-history', onEnter: function () { return refreshHistory(); } },
+        { id: 'stats', tabElId: 'tab-stats', viewElId: 'view-stats', onEnter: function () { return refreshAggregateStats(); } }
+      ];
 
       function escapeHtml(str) {
         return String(str === null || str === undefined ? '' : str)
@@ -483,6 +759,18 @@
       function formatNetDiff(val) {
         if (val > 0) return '+' + val;
         return String(val);
+      }
+
+      function formatAvg(val) {
+        var n = Number(val || 0);
+        return n.toFixed(1);
+      }
+
+      function formatSignedAvg(val) {
+        var n = Number(val || 0);
+        var fixed = n.toFixed(1);
+        if (n > 0) return '+' + fixed;
+        return fixed;
       }
 
       function netDiffClass(val) {
@@ -589,10 +877,11 @@
         listEl.innerHTML = matches.map(function (m) {
           var ts = m.end_timestamp || m.start_timestamp;
           var peopleLine = '';
-          if (m.partner || m.opponents) {
+          if (m.partner || m.opponents || m.court) {
             var bits = [];
             if (m.partner) bits.push('Partner: ' + escapeHtml(m.partner));
             if (m.opponents) bits.push('vs ' + escapeHtml(m.opponents));
+            if (m.court) bits.push(escapeHtml(m.court));
             peopleLine = '<div class="match-people">' + bits.join(' · ') + '</div>';
           }
           var fmtLabel = FORMAT_LABELS[m.format] || 'Best of 3';
@@ -614,6 +903,45 @@
             '</article>'
           );
         }).join('');
+      }
+
+      function renderDetailMetaBlock(match) {
+        var lines = [];
+        if (match.partner) {
+          lines.push('<div><strong>Partner:</strong> ' + escapeHtml(match.partner) + '</div>');
+        }
+        if (match.opponents) {
+          lines.push('<div><strong>Opponents:</strong> ' + escapeHtml(match.opponents) + '</div>');
+        }
+        if (match.court) {
+          lines.push('<div><strong>Court:</strong> ' + escapeHtml(match.court) + '</div>');
+        }
+        if (match.notes) {
+          lines.push('<div class="detail-notes"><strong>Notes:</strong> ' + escapeHtml(match.notes) + '</div>');
+        }
+        if (lines.length === 0) {
+          return '';
+        }
+        return '<div class="detail-meta-block">' + lines.join('') + '</div>';
+      }
+
+      function populateMetadataForm(match) {
+        var partnerEl = document.getElementById('meta-partner');
+        var opponentsEl = document.getElementById('meta-opponents');
+        var courtEl = document.getElementById('meta-court');
+        var notesEl = document.getElementById('meta-notes');
+        var saveStatusEl = document.getElementById('meta-save-status');
+        var confirmBox = document.getElementById('delete-confirm-box');
+
+        if (partnerEl) partnerEl.value = match && match.partner ? match.partner : '';
+        if (opponentsEl) opponentsEl.value = match && match.opponents ? match.opponents : '';
+        if (courtEl) courtEl.value = match && match.court ? match.court : '';
+        if (notesEl) notesEl.value = match && match.notes ? match.notes : '';
+        if (saveStatusEl) {
+          saveStatusEl.textContent = '';
+          saveStatusEl.classList.remove('is-error');
+        }
+        if (confirmBox) confirmBox.hidden = true;
       }
 
       function renderDetail(match, detail) {
@@ -709,6 +1037,7 @@
               '<span>Status: ' + escapeHtml(STATUS_LABELS[match.status] || 'Incomplete') + '</span>' +
               '<span>Total Points: ' + detail.total_points + '</span>' +
             '</div>' +
+            renderDetailMetaBlock(match) +
           '</div>' +
           '<h2 class="section-title">Overall Match Stats</h2>' +
           '<div class="card">' + renderStatsTable(detail.state.stats, detail.net_diff) + '</div>' +
@@ -718,23 +1047,166 @@
           progressionHtml;
       }
 
+      function renderPartnerFilterOptions(partners, selectedPartner) {
+        var filterEl = document.getElementById('stats-partner-filter');
+        if (!filterEl) return;
+        var list = Array.isArray(partners) ? partners : [];
+        var optionsHtml = '<option value="">All Partners</option>' + list.map(function (name) {
+          var selAttr = name === selectedPartner ? ' selected' : '';
+          return '<option value="' + escapeHtml(name) + '"' + selAttr + '>' + escapeHtml(name) + '</option>';
+        }).join('');
+        filterEl.innerHTML = optionsHtml;
+        filterEl.value = selectedPartner || '';
+      }
+
+      function renderAggregateStats(stats) {
+        var contentEl = document.getElementById('stats-content');
+        if (!contentEl) return;
+
+        renderPartnerFilterOptions(stats ? stats.partners : [], stats ? stats.selected_partner : '');
+
+        if (!stats || stats.total_matches === 0) {
+          var emptyMsg = stats && stats.selected_partner
+            ? 'No Match Records tagged with Partner ' + escapeHtml(stats.selected_partner) + '.'
+            : 'Save matches from your Pebble Time 2 to track career win rate and per-match stat averages.';
+          contentEl.innerHTML =
+            '<div class="card empty-state">' +
+              '<h2>No Aggregate Stats Yet</h2>' +
+              '<p>' + emptyMsg + '</p>' +
+            '</div>';
+          return;
+        }
+
+        var winRateText = stats.win_rate_pct !== null ? (stats.win_rate_pct.toFixed(1) + '%') : '--';
+        var recordText = stats.completed_matches > 0
+          ? (stats.wins + 'W - ' + stats.losses + 'L')
+          : 'No Completed matches';
+        var statusBreakdown =
+          stats.completed_matches + ' Completed · ' +
+          stats.incomplete_matches + ' Incomplete · ' +
+          stats.open_ended_matches + ' Open-Ended';
+
+        var avg = stats.averages;
+        contentEl.innerHTML =
+          '<div class="kpi-grid">' +
+            '<div class="kpi-card">' +
+              '<div class="kpi-label">Win Rate (Completed)</div>' +
+              '<div class="kpi-value ' + (stats.win_rate !== null && stats.win_rate >= 0.5 ? 'net-pos' : (stats.win_rate !== null ? 'net-neg' : 'net-zero')) + '">' +
+                escapeHtml(winRateText) +
+              '</div>' +
+              '<div class="kpi-sub">' + escapeHtml(recordText) + '</div>' +
+            '</div>' +
+            '<div class="kpi-card">' +
+              '<div class="kpi-label">Matches Counted</div>' +
+              '<div class="kpi-value">' + stats.total_matches + '</div>' +
+              '<div class="kpi-sub">Avg ' + formatAvg(avg.points_per_match) + ' pts / match</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="card">' +
+            '<div class="match-meta-row">' +
+              '<span>' + escapeHtml(statusBreakdown) + '</span>' +
+              '<span>' + escapeHtml(stats.selected_partner ? ('Partner: ' + stats.selected_partner) : 'All Partners') + '</span>' +
+            '</div>' +
+            '<div class="stats-note">Win rate counts Completed matches only. Stat averages include all saved Match Records.</div>' +
+          '</div>' +
+          '<h2 class="section-title">Per-Match Averages</h2>' +
+          '<div class="card">' +
+            '<table class="stats-table">' +
+              '<thead>' +
+                '<tr>' +
+                  '<th>Player</th>' +
+                  '<th>Avg Winners</th>' +
+                  '<th>Avg Unforced Errors</th>' +
+                  '<th>Avg Net Differential</th>' +
+                '</tr>' +
+              '</thead>' +
+              '<tbody>' +
+                '<tr>' +
+                  '<td>Me</td>' +
+                  '<td class="col-w">' + formatAvg(avg.me.winners) + '</td>' +
+                  '<td class="col-ue">' + formatAvg(avg.me.unforced_errors) + '</td>' +
+                  '<td class="' + netDiffClass(avg.me.net_diff) + '">' + formatSignedAvg(avg.me.net_diff) + '</td>' +
+                '</tr>' +
+                '<tr>' +
+                  '<td>Partner</td>' +
+                  '<td class="col-w">' + formatAvg(avg.partner.winners) + '</td>' +
+                  '<td class="col-ue">' + formatAvg(avg.partner.unforced_errors) + '</td>' +
+                  '<td class="' + netDiffClass(avg.partner.net_diff) + '">' + formatSignedAvg(avg.partner.net_diff) + '</td>' +
+                '</tr>' +
+                '<tr>' +
+                  '<td>Opponents</td>' +
+                  '<td class="col-w">' + formatAvg(avg.opponents.winners) + '</td>' +
+                  '<td class="col-ue">' + formatAvg(avg.opponents.unforced_errors) + '</td>' +
+                  '<td class="match-date">--</td>' +
+                '</tr>' +
+                '<tr class="team-row">' +
+                  '<td>Our Team</td>' +
+                  '<td class="col-w">' + formatAvg(avg.team.winners) + '</td>' +
+                  '<td class="col-ue">' + formatAvg(avg.team.unforced_errors) + '</td>' +
+                  '<td class="' + netDiffClass(avg.team.net_diff) + '">' + formatSignedAvg(avg.team.net_diff) + '</td>' +
+                '</tr>' +
+              '</tbody>' +
+            '</table>' +
+          '</div>';
+      }
+
       function setStatusText(text) {
         var el = document.getElementById('status-text');
         if (el) el.textContent = text;
       }
 
-      function showHistory() {
-        state.activeMatchId = null;
-        var historyView = document.getElementById('view-history');
+      function applyVisibleTab(tabId) {
         var detailView = document.getElementById('view-detail');
-        if (historyView) historyView.hidden = false;
         if (detailView) detailView.hidden = true;
+        state.activeMatchId = null;
+        state.activeMatch = null;
+        state.activeDetail = null;
+        state.activeTab = tabId;
+
+        var i;
+        for (i = 0; i < TABS.length; i += 1) {
+          var t = TABS[i];
+          var isCurrent = t.id === tabId;
+          var tabEl = document.getElementById(t.tabElId);
+          var viewEl = document.getElementById(t.viewElId);
+          if (viewEl) viewEl.hidden = !isCurrent;
+          if (tabEl) {
+            tabEl.classList.toggle('is-active', isCurrent);
+            tabEl.setAttribute('aria-selected', isCurrent ? 'true' : 'false');
+          }
+        }
+      }
+
+      function switchTab(tabId) {
+        var matched = null;
+        var i;
+        for (i = 0; i < TABS.length; i += 1) {
+          if (TABS[i].id === tabId) {
+            matched = TABS[i];
+            break;
+          }
+        }
+        if (!matched) {
+          return Promise.resolve(null);
+        }
+        applyVisibleTab(matched.id);
+        if (typeof matched.onEnter === 'function') {
+          return matched.onEnter();
+        }
+        return Promise.resolve(null);
+      }
+
+      function showHistory() {
+        applyVisibleTab('history');
       }
 
       function showDetailView() {
-        var historyView = document.getElementById('view-history');
+        var i;
+        for (i = 0; i < TABS.length; i += 1) {
+          var viewEl = document.getElementById(TABS[i].viewElId);
+          if (viewEl) viewEl.hidden = true;
+        }
         var detailView = document.getElementById('view-detail');
-        if (historyView) historyView.hidden = true;
         if (detailView) detailView.hidden = false;
       }
 
@@ -759,6 +1231,36 @@
         });
       }
 
+      function refreshAggregateStats(partnerOverride) {
+        if (partnerOverride !== undefined) {
+          state.selectedPartner = typeof partnerOverride === 'string' ? partnerOverride : '';
+        }
+        setStatusText('Loading Aggregate Stats...');
+        return sendToPkjs({
+          type: 'get_aggregate_stats',
+          partner: state.selectedPartner
+        }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setStatusText('Error loading stats: ' + (reply && reply.error ? reply.error : 'Unknown error'));
+            return reply;
+          }
+          var stats = reply.stats;
+          if (state.selectedPartner && stats && Array.isArray(stats.partners) &&
+              stats.partners.indexOf(state.selectedPartner) === -1) {
+            state.selectedPartner = '';
+            return refreshAggregateStats('');
+          }
+          state.aggregateStats = stats;
+          renderAggregateStats(stats);
+          setStatusText('Viewing Aggregate Stats');
+          return reply;
+        });
+      }
+
+      function setPartnerFilter(partner) {
+        return refreshAggregateStats(partner);
+      }
+
       function openMatchDetail(matchId) {
         var id = Number(matchId);
         state.activeMatchId = id;
@@ -768,10 +1270,95 @@
             setStatusText('Could not load match detail');
             return reply;
           }
+          state.activeMatch = reply.match;
+          state.activeDetail = reply.detail;
           renderDetail(reply.match, reply.detail);
+          populateMetadataForm(reply.match);
           showDetailView();
           setStatusText('Viewing Match Detail');
           return reply;
+        });
+      }
+
+      function saveActiveMetadata() {
+        if (state.activeMatchId === null) {
+          return Promise.resolve({ ok: false, error: 'No active match' });
+        }
+        var partnerEl = document.getElementById('meta-partner');
+        var opponentsEl = document.getElementById('meta-opponents');
+        var courtEl = document.getElementById('meta-court');
+        var notesEl = document.getElementById('meta-notes');
+        var saveStatusEl = document.getElementById('meta-save-status');
+
+        var payload = {
+          type: 'update_match_metadata',
+          match_id: state.activeMatchId,
+          partner: partnerEl ? partnerEl.value : '',
+          opponents: opponentsEl ? opponentsEl.value : '',
+          court: courtEl ? courtEl.value : '',
+          notes: notesEl ? notesEl.value : ''
+        };
+
+        return sendToPkjs(payload).then(function (reply) {
+          if (!reply || !reply.ok) {
+            if (saveStatusEl) {
+              saveStatusEl.textContent = 'Save failed';
+              saveStatusEl.classList.add('is-error');
+            }
+            return reply;
+          }
+          state.activeMatch = reply.match;
+          if (state.activeDetail) {
+            renderDetail(reply.match, state.activeDetail);
+          }
+          if (partnerEl) partnerEl.value = reply.match.partner || '';
+          if (opponentsEl) opponentsEl.value = reply.match.opponents || '';
+          if (courtEl) courtEl.value = reply.match.court || '';
+          if (notesEl) notesEl.value = reply.match.notes || '';
+          if (saveStatusEl) {
+            saveStatusEl.textContent = 'Saved';
+            saveStatusEl.classList.remove('is-error');
+          }
+
+          // Update Match History list immediately so returning shows new Partner/Opponents
+          var updatedSummary = reply.summary;
+          if (updatedSummary) {
+            var replaced = false;
+            var i;
+            for (i = 0; i < state.matches.length; i += 1) {
+              if (state.matches[i].match_id === updatedSummary.match_id) {
+                state.matches[i] = updatedSummary;
+                replaced = true;
+                break;
+              }
+            }
+            if (!replaced) {
+              state.matches.unshift(updatedSummary);
+            }
+            renderHistory(state.matches);
+          }
+          setStatusText('Match details saved');
+          return reply;
+        });
+      }
+
+      function deleteActiveMatch() {
+        if (state.activeMatchId === null) {
+          return Promise.resolve({ ok: false, error: 'No active match' });
+        }
+        var targetId = state.activeMatchId;
+        return sendToPkjs({ type: 'delete_match', match_id: targetId }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setStatusText('Could not delete match');
+            return reply;
+          }
+          var confirmBox = document.getElementById('delete-confirm-box');
+          if (confirmBox) confirmBox.hidden = true;
+          applyVisibleTab('history');
+          return Promise.all([refreshHistory(), refreshAggregateStats()]).then(function () {
+            setStatusText('Match Record deleted');
+            return reply;
+          });
         });
       }
 
@@ -781,10 +1368,24 @@
           refreshBtn.addEventListener('click', function () {
             if (state.activeMatchId !== null) {
               openMatchDetail(state.activeMatchId);
+            } else if (state.activeTab === 'stats') {
+              refreshAggregateStats();
             } else {
               refreshHistory();
             }
           });
+        }
+
+        var i;
+        for (i = 0; i < TABS.length; i += 1) {
+          (function (tab) {
+            var tabEl = document.getElementById(tab.tabElId);
+            if (tabEl) {
+              tabEl.addEventListener('click', function () {
+                switchTab(tab.id);
+              });
+            }
+          })(TABS[i]);
         }
 
         var backBtn = document.getElementById('btn-back-history');
@@ -808,14 +1409,57 @@
             }
           });
         }
+
+        var metadataForm = document.getElementById('metadata-form');
+        if (metadataForm) {
+          metadataForm.addEventListener('submit', function (event) {
+            if (event && typeof event.preventDefault === 'function') {
+              event.preventDefault();
+            }
+            saveActiveMetadata();
+          });
+        }
+
+        var deleteBtn = document.getElementById('btn-delete-match');
+        var confirmBox = document.getElementById('delete-confirm-box');
+        var confirmDeleteBtn = document.getElementById('btn-confirm-delete');
+        var cancelDeleteBtn = document.getElementById('btn-cancel-delete');
+
+        if (deleteBtn && confirmBox) {
+          deleteBtn.addEventListener('click', function () {
+            confirmBox.hidden = false;
+          });
+        }
+        if (cancelDeleteBtn && confirmBox) {
+          cancelDeleteBtn.addEventListener('click', function () {
+            confirmBox.hidden = true;
+          });
+        }
+        if (confirmDeleteBtn) {
+          confirmDeleteBtn.addEventListener('click', function () {
+            deleteActiveMatch();
+          });
+        }
+
+        var partnerFilter = document.getElementById('stats-partner-filter');
+        if (partnerFilter) {
+          partnerFilter.addEventListener('change', function (event) {
+            var val = event && event.target ? event.target.value : partnerFilter.value;
+            setPartnerFilter(val);
+          });
+        }
       }
 
       function initBridge() {
+        applyVisibleTab('history');
+        var confirmBox = document.getElementById('delete-confirm-box');
+        if (confirmBox) confirmBox.hidden = true;
         bindDomEvents();
 
         if (!global.Pebble || typeof global.Pebble.addEventListener !== 'function') {
           setStatusText('Open inside the Core Pebble app to connect.');
           renderHistory([]);
+          renderAggregateStats(null);
           return;
         }
 
@@ -833,13 +1477,21 @@
           var data = event && event.data ? event.data : null;
           if (data && data.type === 'matches_updated') {
             refreshHistory();
+            if (state.activeTab === 'stats') {
+              refreshAggregateStats();
+            }
           }
         });
       }
 
       global.PadelCompanion = {
         refreshHistory: refreshHistory,
+        refreshAggregateStats: refreshAggregateStats,
+        setPartnerFilter: setPartnerFilter,
+        switchTab: switchTab,
         openMatchDetail: openMatchDetail,
+        saveActiveMetadata: saveActiveMetadata,
+        deleteActiveMatch: deleteActiveMatch,
         showHistory: showHistory,
         getState: function () { return state; }
       };

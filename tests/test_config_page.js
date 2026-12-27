@@ -30,6 +30,7 @@ function createFakeElement(id) {
     id,
     innerHTML: '',
     textContent: '',
+    value: '',
     hidden: false,
     dataset: {},
     classList: {
@@ -59,6 +60,13 @@ function createFakeElement(id) {
     },
     click() {
       this.dispatchEvent({ type: 'click', target: this, preventDefault() {} });
+    },
+    submit() {
+      this.dispatchEvent({ type: 'submit', target: this, preventDefault() {} });
+    },
+    change(newValue) {
+      this.value = newValue;
+      this.dispatchEvent({ type: 'change', target: this, preventDefault() {} });
     }
   };
 }
@@ -328,5 +336,267 @@ test('config.html renders empty state and Completed Loss + Super-Tiebreak detail
   assert.match(detailHtml, /Super-Tiebreak/);
   assert.match(detailHtml, /STB 6-10/);
   assert.match(detailHtml, /Set 3/);
+});
+
+test('config.html edits and persists Partner, Opponents, court, and notes across companion reload', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 301,
+    startTs: 1700050000,
+    endTs: 1700051800,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER, O.PARTNER_WINNER, O.ME_UE, O.OPP_WINNER]
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  await page.window.PadelCompanion.openMatchDetail(301);
+  await page.flushMicrotasks();
+
+  page.elements.get('meta-partner').value = 'Elena';
+  page.elements.get('meta-opponents').value = 'Marco & Luis';
+  page.elements.get('meta-court').value = 'Club Central Court 2';
+  page.elements.get('meta-notes').value = 'Windy evening, strong volleys';
+  page.elements.get('metadata-form').submit();
+  await page.flushMicrotasks();
+
+  // Immediately visible in Match Detail
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+  assert.match(detailHtml, /Elena/);
+  assert.match(detailHtml, /Marco &amp; Luis/);
+  assert.match(detailHtml, /Club Central Court 2/);
+  assert.match(detailHtml, /Windy evening, strong volleys/);
+
+  // Immediately visible in Match History cards
+  const historyHtml = page.elements.get('history-list').innerHTML;
+  assert.match(historyHtml, /Partner: Elena/);
+  assert.match(historyHtml, /vs Marco &amp; Luis/);
+
+  // Simulate full companion + PKJS reload from localStorage
+  const reloadedStore = matchStoreMod.createMatchStore(storage);
+  const reloadedHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store: reloadedStore });
+  const reloadedPage = mountConfigPage(reloadedHandler, pebbleHarness);
+  await reloadedPage.flushMicrotasks();
+
+  assert.match(reloadedPage.elements.get('history-list').innerHTML, /Partner: Elena/);
+  assert.match(reloadedPage.elements.get('history-list').innerHTML, /vs Marco &amp; Luis/);
+
+  await reloadedPage.window.PadelCompanion.openMatchDetail(301);
+  await reloadedPage.flushMicrotasks();
+  assert.equal(reloadedPage.elements.get('meta-partner').value, 'Elena');
+  assert.equal(reloadedPage.elements.get('meta-opponents').value, 'Marco & Luis');
+  assert.equal(reloadedPage.elements.get('meta-court').value, 'Club Central Court 2');
+  assert.equal(reloadedPage.elements.get('meta-notes').value, 'Windy evening, strong volleys');
+});
+
+test('config.html Aggregate Stats enforces Match Status W/L exclusion, Partner filter, and delete with confirmation', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // Match 401: Completed WIN with Alex (6-0, 6-0: 24 Me W, 24 Partner W)
+  const histWinAlex = [];
+  for (let i = 0; i < 48; i += 1) histWinAlex.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+  // Match 402: Completed LOSS with Alex (0-6, 0-6: 24 Me UE, 24 Partner UE)
+  const histLossAlex = [];
+  for (let i = 0; i < 48; i += 1) histLossAlex.push(i % 2 === 0 ? O.ME_UE : O.PARTNER_UE);
+  // Match 403: Incomplete with Alex (3 Me W, 1 Partner W, 2 Opp W)
+  const histIncAlex = [O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.PARTNER_WINNER, O.OPP_WINNER, O.OPP_WINNER];
+  // Match 404: Completed WIN with Sam (6-0, 6-0: 48 Me W)
+  const histWinSam = [];
+  for (let i = 0; i < 48; i += 1) histWinSam.push(O.ME_WINNER);
+  // Match 405: Open-Ended untagged (4 Me W, 2 Partner UE, 4 Opp UE)
+  const histOpen = [
+    O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER,
+    O.PARTNER_UE, O.PARTNER_UE,
+    O.OPP_UE, O.OPP_UE, O.OPP_UE, O.OPP_UE
+  ];
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 401, startTs: 1700060000, endTs: 1700063600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: histWinAlex
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 402, startTs: 1700070000, endTs: 1700073600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: histLossAlex
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 403, startTs: 1700080000, endTs: 1700081200,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: histIncAlex
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 404, startTs: 1700090000, endTs: 1700093600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: histWinSam
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 405, startTs: 1700100000, endTs: 1700101200,
+    format: scoring.MatchFormat.OPEN_ENDED, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED, history: histOpen
+  }));
+
+  store.updateMatchMetadata(401, { partner: 'Alex' });
+  store.updateMatchMetadata(402, { partner: 'Alex' });
+  store.updateMatchMetadata(403, { partner: 'Alex' });
+  store.updateMatchMetadata(404, { partner: 'Sam' });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // Switch to Aggregate Stats tab
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.elements.get('view-stats').hidden, false);
+  assert.equal(page.elements.get('view-history').hidden, true);
+
+  // All Partners: 2W-1L = 66.7% (Completed only), averages across all 5 matches (Our Team: 20.8 W, 10.0 UE, +10.8 Net)
+  let statsHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(statsHtml, /66\.7%/);
+  assert.match(statsHtml, /2W\s*-\s*1L/);
+  assert.match(statsHtml, /3 Completed/);
+  assert.match(statsHtml, /1 Incomplete/);
+  assert.match(statsHtml, /1 Open-Ended/);
+  assert.match(statsHtml, /20\.8/);
+  assert.match(statsHtml, /10\.0/);
+  assert.match(statsHtml, /\+10\.8/);
+
+  // Partner dropdown contains All Partners, Alex, and Sam
+  const filterEl = page.elements.get('stats-partner-filter');
+  assert.match(filterEl.innerHTML, /All Partners/);
+  assert.match(filterEl.innerHTML, /value="Alex"/);
+  assert.match(filterEl.innerHTML, /value="Sam"/);
+
+  // Filter by Alex: 1W-1L = 50.0% (2 Completed, 1 Incomplete), Our Team avg 17.3 W, 16.0 UE, +1.3 Net
+  filterEl.change('Alex');
+  await page.flushMicrotasks();
+
+  statsHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(statsHtml, /50\.0%/);
+  assert.match(statsHtml, /1W\s*-\s*1L/);
+  assert.match(statsHtml, /2 Completed/);
+  assert.match(statsHtml, /1 Incomplete/);
+  assert.match(statsHtml, /17\.3/);
+  assert.match(statsHtml, /16\.0/);
+  assert.match(statsHtml, /\+1\.3/);
+
+  // Return to All Partners
+  filterEl.change('');
+  await page.flushMicrotasks();
+  assert.match(page.elements.get('stats-content').innerHTML, /66\.7%/);
+
+  // Delete Match 402 (Alex's Completed LOSS) with confirmation
+  await page.window.PadelCompanion.openMatchDetail(402);
+  await page.flushMicrotasks();
+
+  const confirmBox = page.elements.get('delete-confirm-box');
+  assert.equal(confirmBox.hidden, true, 'confirmation prompt hidden before clicking Delete');
+
+  page.elements.get('btn-delete-match').click();
+  assert.equal(confirmBox.hidden, false, 'clicking Delete reveals confirmation prompt');
+  assert.equal(store.count(), 5, 'match must NOT be deleted before confirmation');
+
+  // Cancel keeps match intact
+  page.elements.get('btn-cancel-delete').click();
+  assert.equal(confirmBox.hidden, true);
+  assert.equal(store.count(), 5);
+
+  // Confirm delete permanently removes Match 402
+  page.elements.get('btn-delete-match').click();
+  page.elements.get('btn-confirm-delete').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.elements.get('view-history').hidden, false);
+  assert.doesNotMatch(page.elements.get('history-list').innerHTML, /data-match-id="402"/);
+
+  // Verify permanent deletion in localStorage after reload
+  const verifyStore = matchStoreMod.createMatchStore(storage);
+  assert.equal(verifyStore.count(), 4);
+  assert.equal(verifyStore.getMatch(402), null);
+
+  // Aggregate Stats refreshed: now 2W-0L = 100.0%
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+  statsHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(statsHtml, /100\.0%/);
+  assert.match(statsHtml, /2W\s*-\s*0L/);
+
+  // Filter by Sam, then delete Sam's only match (404) -> Partner filter resets cleanly to All Partners
+  page.elements.get('stats-partner-filter').change('Sam');
+  await page.flushMicrotasks();
+  assert.equal(page.window.PadelCompanion.getState().selectedPartner, 'Sam');
+
+  await page.window.PadelCompanion.openMatchDetail(404);
+  await page.flushMicrotasks();
+  page.elements.get('btn-delete-match').click();
+  page.elements.get('btn-confirm-delete').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.window.PadelCompanion.getState().selectedPartner, '');
+  assert.doesNotMatch(page.elements.get('stats-partner-filter').innerHTML, /value="Sam"/);
+});
+
+test('config.html Aggregate Stats shows -- win rate with averages when no Completed matches exist', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 501, startTs: 1700110000, endTs: 1700111000,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.ME_WINNER, O.ME_WINNER, O.ME_UE]
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 502, startTs: 1700120000, endTs: 1700121000,
+    format: scoring.MatchFormat.OPEN_ENDED, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED, history: [O.PARTNER_WINNER, O.PARTNER_WINNER, O.PARTNER_WINNER, O.PARTNER_UE]
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+
+  const statsHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(statsHtml, /No Completed matches/);
+  assert.match(statsHtml, /0 Completed/);
+  assert.match(statsHtml, /1 Incomplete/);
+  assert.match(statsHtml, /1 Open-Ended/);
+  assert.match(statsHtml, /2\.5/); // Our Team avg winners across 2 matches
+  assert.match(statsHtml, /\+1\.5/); // Our Team avg net diff across 2 matches
 });
 

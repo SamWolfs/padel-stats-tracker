@@ -245,3 +245,179 @@ test('start notifies watch with PKJS_READY and corrupt localStorage recovers cle
   assert.equal(pebble.sentAppMessages.length, 1);
   assert.deepEqual(pebble.sentAppMessages[0], { PKJS_READY: 1 });
 });
+
+test('update_match_metadata persists Partner, Opponents, court, and notes across localStorage reload', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 501,
+    startTs: 1700100000,
+    endTs: 1700103600,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER, O.PARTNER_WINNER, O.ME_UE]
+  }));
+
+  let updateReply = null;
+  handler.handleConfigMessage({
+    type: 'update_match_metadata',
+    match_id: 501,
+    partner: '  Elena  ',
+    opponents: ' Marco & Luis ',
+    court: ' Club Padel Court 3 ',
+    notes: 'Great lobs in the wind.\nNeed better bandeja.'
+  }, (r) => { updateReply = r; });
+
+  assert.equal(updateReply.ok, true);
+  assert.equal(updateReply.match.partner, 'Elena');
+  assert.equal(updateReply.match.opponents, 'Marco & Luis');
+  assert.equal(updateReply.match.court, 'Club Padel Court 3');
+  assert.equal(updateReply.match.notes, 'Great lobs in the wind.\nNeed better bandeja.');
+  assert.equal(updateReply.summary.partner, 'Elena');
+  assert.equal(updateReply.summary.opponents, 'Marco & Luis');
+
+  // Verify persistence across fresh store reload
+  const reloadedStore = matchStoreMod.createMatchStore(storage);
+  const reloadedHandler = syncHandlerMod.createSyncHandler({ pebble, store: reloadedStore });
+  let historyReply = null;
+  reloadedHandler.handleConfigMessage({ type: 'get_matches' }, (r) => { historyReply = r; });
+  assert.equal(historyReply.ok, true);
+  assert.equal(historyReply.matches.length, 1);
+  assert.equal(historyReply.matches[0].partner, 'Elena');
+  assert.equal(historyReply.matches[0].opponents, 'Marco & Luis');
+  assert.equal(historyReply.matches[0].court, 'Club Padel Court 3');
+  assert.equal(historyReply.matches[0].notes, 'Great lobs in the wind.\nNeed better bandeja.');
+
+  // Updating nonexistent match fails cleanly
+  let missingReply = null;
+  reloadedHandler.handleConfigMessage({
+    type: 'update_match_metadata',
+    match_id: 9999,
+    partner: 'Nobody'
+  }, (r) => { missingReply = r; });
+  assert.equal(missingReply.ok, false);
+});
+
+test('delete_match permanently removes a Match Record from localStorage while keeping others', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 601,
+    startTs: 1700200000,
+    endTs: 1700201000,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER, O.ME_UE]
+  }));
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 602,
+    startTs: 1700202000,
+    endTs: 1700203000,
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history: [O.PARTNER_WINNER]
+  }));
+
+  let deleteReply = null;
+  handler.handleConfigMessage({ type: 'delete_match', match_id: 601 }, (r) => { deleteReply = r; });
+  assert.equal(deleteReply.ok, true);
+  assert.equal(deleteReply.deleted_match_id, 601);
+
+  // Verify persistence across reload
+  const reloadedStore = matchStoreMod.createMatchStore(storage);
+  assert.equal(reloadedStore.count(), 1);
+  assert.equal(reloadedStore.getMatch(601), null);
+  assert.ok(reloadedStore.getMatch(602));
+
+  // Deleting again fails cleanly
+  const reloadedHandler = syncHandlerMod.createSyncHandler({ pebble, store: reloadedStore });
+  let repeatReply = null;
+  reloadedHandler.handleConfigMessage({ type: 'delete_match', match_id: 601 }, (r) => { repeatReply = r; });
+  assert.equal(repeatReply.ok, false);
+});
+
+test('get_aggregate_stats serves Partner-filtered Aggregate Stats and updates after edits and deletions', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  const winHist = [];
+  for (let i = 0; i < 48; i += 1) winHist.push(O.ME_WINNER);
+  const lossHist = [];
+  for (let i = 0; i < 48; i += 1) lossHist.push(O.OPP_WINNER);
+
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 701,
+    startTs: 1700300000,
+    endTs: 1700303600,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED,
+    history: winHist
+  }));
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 702,
+    startTs: 1700310000,
+    endTs: 1700313600,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED,
+    history: lossHist
+  }));
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 703,
+    startTs: 1700320000,
+    endTs: 1700321000,
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history: [O.PARTNER_WINNER, O.PARTNER_WINNER, O.ME_UE]
+  }));
+
+  handler.handleConfigMessage({ type: 'update_match_metadata', match_id: 701, partner: 'Elena' }, () => {});
+  handler.handleConfigMessage({ type: 'update_match_metadata', match_id: 702, partner: 'Carlos' }, () => {});
+  handler.handleConfigMessage({ type: 'update_match_metadata', match_id: 703, partner: 'Elena' }, () => {});
+
+  let allStats = null;
+  handler.handleConfigMessage({ type: 'get_aggregate_stats' }, (r) => { allStats = r; });
+  assert.equal(allStats.ok, true);
+  assert.equal(allStats.stats.total_matches, 3);
+  assert.equal(allStats.stats.completed_matches, 2);
+  assert.equal(allStats.stats.wins, 1);
+  assert.equal(allStats.stats.losses, 1);
+  assert.equal(allStats.stats.win_rate_pct, 50);
+  assert.deepEqual(allStats.stats.partners, ['Carlos', 'Elena']);
+
+  let elenaStats = null;
+  handler.handleConfigMessage({ type: 'get_aggregate_stats', partner: 'Elena' }, (r) => { elenaStats = r; });
+  assert.equal(elenaStats.ok, true);
+  assert.equal(elenaStats.stats.total_matches, 2);
+  assert.equal(elenaStats.stats.completed_matches, 1);
+  assert.equal(elenaStats.stats.open_ended_matches, 1);
+  assert.equal(elenaStats.stats.wins, 1);
+  assert.equal(elenaStats.stats.losses, 0);
+  assert.equal(elenaStats.stats.win_rate_pct, 100);
+
+  // Deleting Carlos's loss raises overall win rate to 100%
+  handler.handleConfigMessage({ type: 'delete_match', match_id: 702 }, () => {});
+  let afterDelete = null;
+  handler.handleConfigMessage({ type: 'get_aggregate_stats' }, (r) => { afterDelete = r; });
+  assert.equal(afterDelete.stats.completed_matches, 1);
+  assert.equal(afterDelete.stats.wins, 1);
+  assert.equal(afterDelete.stats.losses, 0);
+  assert.equal(afterDelete.stats.win_rate_pct, 100);
+  assert.deepEqual(afterDelete.stats.partners, ['Elena']);
+});

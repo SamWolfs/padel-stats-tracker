@@ -172,6 +172,53 @@ function createMatchStore(storage) {
     return { saved: true, duplicate: false, record: cloneRecord(normalized) };
   }
 
+  function sanitizeTrimmed(value) {
+    if (typeof value !== 'string') {
+      return '';
+    }
+    return value.trim();
+  }
+
+  function sanitizeNotes(value) {
+    if (typeof value !== 'string') {
+      return '';
+    }
+    return value;
+  }
+
+  function updateMatchMetadata(matchId, metadata) {
+    var idx = findIndexById(matchId);
+    if (idx < 0) {
+      return { updated: false, record: null };
+    }
+    var patch = metadata && typeof metadata === 'object' ? metadata : {};
+    var target = matches[idx];
+    if (Object.prototype.hasOwnProperty.call(patch, 'partner')) {
+      target.partner = sanitizeTrimmed(patch.partner);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'opponents')) {
+      target.opponents = sanitizeTrimmed(patch.opponents);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'court')) {
+      target.court = sanitizeTrimmed(patch.court);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'notes')) {
+      target.notes = sanitizeNotes(patch.notes);
+    }
+    save();
+    return { updated: true, record: cloneRecord(target) };
+  }
+
+  function deleteMatch(matchId) {
+    var idx = findIndexById(matchId);
+    if (idx < 0) {
+      return { deleted: false, match_id: matchId };
+    }
+    matches.splice(idx, 1);
+    save();
+    return { deleted: true, match_id: matchId };
+  }
+
   function count() {
     return matches.length;
   }
@@ -182,6 +229,8 @@ function createMatchStore(storage) {
     listMatches: listMatches,
     getMatch: getMatch,
     upsertSyncedMatch: upsertSyncedMatch,
+    updateMatchMetadata: updateMatchMetadata,
+    deleteMatch: deleteMatch,
     count: count,
     reload: load
   };
