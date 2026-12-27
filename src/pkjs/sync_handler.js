@@ -2,6 +2,7 @@
  * PebbleKit JS sync & Manifest v2 configPage message handler (ES2015 CommonJS).
  */
 var scoring = require('./scoring');
+var aggregateStats = require('./aggregate_stats');
 var settingsStoreMod = require('./settings_store');
 
 function getPayloadValue(payload, name, numericKey) {
@@ -210,6 +211,52 @@ function createSyncHandler(options) {
         ok: true,
         match: rec,
         detail: buildDetailForRecord(rec)
+      });
+      return;
+    }
+
+    if (type === 'update_match_metadata') {
+      var updateId = Number(msg.match_id);
+      var patch = {};
+      if (Object.prototype.hasOwnProperty.call(msg, 'partner')) patch.partner = msg.partner;
+      if (Object.prototype.hasOwnProperty.call(msg, 'opponents')) patch.opponents = msg.opponents;
+      if (Object.prototype.hasOwnProperty.call(msg, 'court')) patch.court = msg.court;
+      if (Object.prototype.hasOwnProperty.call(msg, 'notes')) patch.notes = msg.notes;
+      var updateRes = store.updateMatchMetadata(updateId, patch);
+      if (!updateRes.updated) {
+        respond({ ok: false, error: 'Match not found' });
+        return;
+      }
+      respond({
+        ok: true,
+        match: updateRes.record,
+        summary: summarizeRecord(updateRes.record)
+      });
+      return;
+    }
+
+    if (type === 'delete_match') {
+      var deleteId = Number(msg.match_id);
+      var deleteRes = store.deleteMatch(deleteId);
+      if (!deleteRes.deleted) {
+        respond({ ok: false, error: 'Match not found' });
+        return;
+      }
+      respond({
+        ok: true,
+        deleted_match_id: deleteId
+      });
+      return;
+    }
+
+    if (type === 'get_aggregate_stats') {
+      var partnerFilter = typeof msg.partner === 'string' ? msg.partner : '';
+      var statsResult = aggregateStats.computeAggregateStats(store.listMatches(), {
+        partner: partnerFilter
+      });
+      respond({
+        ok: true,
+        stats: statsResult
       });
       return;
     }
