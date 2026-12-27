@@ -3,6 +3,7 @@
  */
 var scoring = require('./scoring');
 var aggregateStats = require('./aggregate_stats');
+var backup = require('./backup');
 
 function getPayloadValue(payload, name, numericKey) {
   if (Object.prototype.hasOwnProperty.call(payload, name)) {
@@ -213,6 +214,56 @@ function createSyncHandler(options) {
       respond({
         ok: true,
         stats: statsResult
+      });
+      return;
+    }
+
+    if (type === 'export_json') {
+      var allForJson = store.listMatches();
+      respond({
+        ok: true,
+        filename: backup.buildExportFilename('padel-stats-backup', 'json'),
+        mime_type: 'application/json',
+        match_count: allForJson.length,
+        content: backup.serializeBackupJson(allForJson)
+      });
+      return;
+    }
+
+    if (type === 'export_csv') {
+      var allForCsv = store.listMatches();
+      respond({
+        ok: true,
+        filename: backup.buildExportFilename('padel-stats-matches', 'csv'),
+        mime_type: 'text/csv;charset=utf-8',
+        match_count: allForCsv.length,
+        content: backup.serializeMatchesCsv(allForCsv)
+      });
+      return;
+    }
+
+    if (type === 'import_json') {
+      var parsedBackup = backup.parseAndValidateBackup(msg.json);
+      if (!parsedBackup.ok) {
+        respond({
+          ok: false,
+          error: parsedBackup.error
+        });
+        return;
+      }
+      var mergeRes = store.mergeMatches(parsedBackup.records);
+      if (!mergeRes.merged) {
+        respond({
+          ok: false,
+          error: 'Could not merge validated backup records.'
+        });
+        return;
+      }
+      respond({
+        ok: true,
+        imported: mergeRes.imported,
+        skipped: mergeRes.skipped + parsedBackup.duplicate_in_file,
+        total: mergeRes.total
       });
       return;
     }

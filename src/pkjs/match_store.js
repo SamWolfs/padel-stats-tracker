@@ -219,6 +219,39 @@ function createMatchStore(storage) {
     return { deleted: true, match_id: matchId };
   }
 
+  function mergeMatches(records) {
+    if (!Array.isArray(records)) {
+      return { merged: false, imported: 0, skipped: 0, total: matches.length };
+    }
+    var i;
+    for (i = 0; i < records.length; i += 1) {
+      if (!validateMatchRecord(records[i])) {
+        return { merged: false, imported: 0, skipped: 0, total: matches.length };
+      }
+    }
+    var imported = 0;
+    var skipped = 0;
+    for (i = 0; i < records.length; i += 1) {
+      var rec = records[i];
+      if (findIndexById(rec.match_id) >= 0) {
+        skipped += 1;
+      } else {
+        matches.push(cloneRecord(rec));
+        imported += 1;
+      }
+    }
+    if (imported > 0) {
+      matches.sort(compareMatchesNewestFirst);
+      save();
+    }
+    return {
+      merged: true,
+      imported: imported,
+      skipped: skipped,
+      total: matches.length
+    };
+  }
+
   function count() {
     return matches.length;
   }
@@ -231,6 +264,7 @@ function createMatchStore(storage) {
     upsertSyncedMatch: upsertSyncedMatch,
     updateMatchMetadata: updateMatchMetadata,
     deleteMatch: deleteMatch,
+    mergeMatches: mergeMatches,
     count: count,
     reload: load
   };

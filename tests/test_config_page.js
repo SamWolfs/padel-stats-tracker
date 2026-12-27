@@ -22,17 +22,23 @@ function createMockStorage() {
   };
 }
 
-function createFakeElement(id) {
+function createFakeElement(id, tagName) {
   const listeners = {};
   const classSet = new Set();
   const attrs = {};
   return {
     id,
+    tagName: (tagName || 'DIV').toUpperCase(),
     innerHTML: '',
     textContent: '',
     value: '',
     hidden: false,
+    files: [],
+    style: {},
     dataset: {},
+    href: '',
+    download: '',
+    selected: false,
     classList: {
       add(...cls) { cls.forEach((c) => classSet.add(c)); },
       remove(...cls) { cls.forEach((c) => classSet.delete(c)); },
@@ -50,6 +56,9 @@ function createFakeElement(id) {
     },
     setAttribute(k, v) { attrs[k] = String(v); },
     getAttribute(k) { return attrs[k] !== undefined ? attrs[k] : null; },
+    focus() {},
+    select() { this.selected = true; },
+    setSelectionRange() {},
     addEventListener(type, fn) {
       if (!listeners[type]) listeners[type] = [];
       listeners[type].push(fn);
@@ -71,7 +80,8 @@ function createFakeElement(id) {
   };
 }
 
-function mountConfigPage(syncHandler, pebbleHarness) {
+function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
+  const env = envOptions || {};
   const html = fs.readFileSync(CONFIG_HTML_PATH, 'utf8');
   const scriptMatches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
   assert.ok(scriptMatches.length >= 1, 'config.html must contain an inline <script>');
@@ -111,9 +121,71 @@ function mountConfigPage(syncHandler, pebbleHarness) {
     messageListeners.forEach((cb) => cb({ type: 'message', target: 'pkjs', data: msg }));
   };
 
+  const downloads = [];
+  const clipboardWrites = [];
+  const execCopyCalls = [];
+  const blobStore = new Map();
+  let nextBlobId = 1;
+
+  class FakeBlob {
+    constructor(parts, options) {
+      this.content = parts.join('');
+      this.type = options && options.type ? options.type : '';
+    }
+  }
+
+  const fakeUrl = {
+    createObjectURL(blob) {
+      const url = 'blob:padel-test-' + (nextBlobId++);
+      blobStore.set(url, blob);
+      return url;
+    },
+    revokeObjectURL(url) {
+      blobStore.delete(url);
+    }
+  };
+
+  const bodyChildren = [];
   const domReadyListeners = [];
   const documentStub = {
     readyState: 'complete',
+    body: {
+      appendChild(el) {
+        bodyChildren.push(el);
+        return el;
+      },
+      removeChild(el) {
+        const idx = bodyChildren.indexOf(el);
+        if (idx >= 0) bodyChildren.splice(idx, 1);
+        return el;
+      }
+    },
+    createElement(tag) {
+      const el = createFakeElement('', tag);
+      if (String(tag).toLowerCase() === 'a') {
+        el.click = function () {
+          const blob = blobStore.get(el.href);
+          downloads.push({
+            filename: el.download,
+            href: el.href,
+            mimeType: blob ? blob.type : '',
+            content: blob ? blob.content : ''
+          });
+        };
+      }
+      return el;
+    },
+    execCommand(cmd) {
+      if (cmd === 'copy') {
+        const ta = bodyChildren.find((c) => c.tagName === 'TEXTAREA');
+        if (env.execCommandCopy === false) {
+          return false;
+        }
+        execCopyCalls.push(ta ? ta.value : '');
+        return true;
+      }
+      return false;
+    },
     getElementById(id) {
       return elements.get(id) || null;
     },
@@ -122,9 +194,34 @@ function mountConfigPage(syncHandler, pebbleHarness) {
     }
   };
 
+  let navigatorStub;
+  if (env.clipboardMode === 'none') {
+    navigatorStub = {};
+  } else if (env.clipboardMode === 'reject') {
+    navigatorStub = {
+      clipboard: {
+        writeText() {
+          return Promise.reject(new Error('WebView clipboard denied'));
+        }
+      }
+    };
+  } else {
+    navigatorStub = {
+      clipboard: {
+        writeText(text) {
+          clipboardWrites.push(text);
+          return Promise.resolve();
+        }
+      }
+    };
+  }
+
   const sandbox = {
     window: null,
     document: documentStub,
+    navigator: navigatorStub,
+    Blob: FakeBlob,
+    URL: fakeUrl,
     Pebble: PebbleBridge,
     console,
     Date,
@@ -135,6 +232,7 @@ function mountConfigPage(syncHandler, pebbleHarness) {
     Object,
     JSON,
     Promise,
+    encodeURIComponent,
     setTimeout,
     clearTimeout
   };
@@ -146,8 +244,11 @@ function mountConfigPage(syncHandler, pebbleHarness) {
   return {
     window: sandbox,
     elements,
+    downloads,
+    clipboardWrites,
+    execCopyCalls,
     async flushMicrotasks() {
-      await new Promise((r) => setTimeout(r, 10));
+      await new Promise((r) => setTimeout(r, 15));
     }
   };
 }
@@ -598,5 +699,282 @@ test('config.html Aggregate Stats shows -- win rate with averages when no Comple
   assert.match(statsHtml, /1 Open-Ended/);
   assert.match(statsHtml, /2\.5/); // Our Team avg winners across 2 matches
   assert.match(statsHtml, /\+1\.5/); // Our Team avg net diff across 2 matches
+});
+
+test('config.html Backup & Restore JSON export -> wipe -> paste & file restore round-trip refreshes History and Aggregate Stats', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  const winHist = [];
+  for (let i = 0; i < 48; i += 1) winHist.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 601, startTs: 1700200000, endTs: 1700203600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: winHist
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 602, startTs: 1700210000, endTs: 1700211200,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.ME_WINNER, O.ME_UE, O.OPP_UE, O.PARTNER_WINNER]
+  }));
+  store.updateMatchMetadata(601, {
+    partner: 'Elena',
+    opponents: 'Marco & Luis',
+    court: 'Club Court 1',
+    notes: 'Solid serves\nGreat bandeja'
+  });
+  store.updateMatchMetadata(602, {
+    partner: 'Alex',
+    opponents: 'Diego & Pablo',
+    court: 'Outdoor 3',
+    notes: 'Rain stopped play'
+  });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // Navigate to Backup & Restore tab
+  page.elements.get('tab-backup').click();
+  await page.flushMicrotasks();
+  assert.equal(page.elements.get('view-backup').hidden, false);
+  assert.equal(page.elements.get('view-history').hidden, true);
+
+  // Download JSON backup
+  page.elements.get('btn-download-json').click();
+  await page.flushMicrotasks();
+  assert.equal(page.downloads.length, 1);
+  assert.match(page.downloads[0].filename, /^padel-stats-backup-\d{4}-\d{2}-\d{2}\.json$/);
+  const downloadedJson = page.downloads[0].content;
+  const parsedExport = JSON.parse(downloadedJson);
+  assert.equal(parsedExport.schema_version, 1);
+  assert.equal(parsedExport.matches.length, 2);
+  assert.equal(parsedExport.matches[0].points.length, 4); // newest first (602)
+
+  // Copy JSON backup via navigator.clipboard
+  page.elements.get('btn-copy-json').click();
+  await page.flushMicrotasks();
+  assert.equal(page.clipboardWrites.length, 1);
+  assert.equal(JSON.parse(page.clipboardWrites[0]).matches.length, 2);
+
+  // Wipe localStorage completely and mount a fresh companion instance
+  storage.clear();
+  const wipedStore = matchStoreMod.createMatchStore(storage);
+  assert.equal(wipedStore.count(), 0);
+  const wipedHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store: wipedStore });
+  const freshPage = mountConfigPage(wipedHandler, pebbleHarness);
+  await freshPage.flushMicrotasks();
+  assert.match(freshPage.elements.get('history-list').innerHTML, /No Match Records Yet/);
+
+  // Restore via Paste JSON to Restore
+  freshPage.elements.get('tab-backup').click();
+  await freshPage.flushMicrotasks();
+  freshPage.elements.get('input-paste-json').value = page.clipboardWrites[0];
+  freshPage.elements.get('btn-restore-paste').click();
+  await freshPage.flushMicrotasks();
+
+  const importStatusEl = freshPage.elements.get('backup-import-status');
+  assert.match(importStatusEl.textContent, /2/);
+  assert.equal(importStatusEl.classList.contains('is-error'), false);
+
+  // Match History & Aggregate Stats must be refreshed immediately
+  assert.match(freshPage.elements.get('history-list').innerHTML, /data-match-id="601"/);
+  assert.match(freshPage.elements.get('history-list').innerHTML, /Partner: Elena/);
+  assert.match(freshPage.elements.get('history-list').innerHTML, /data-match-id="602"/);
+  assert.match(freshPage.elements.get('stats-content').innerHTML, /100\.0%/);
+  assert.match(freshPage.elements.get('stats-content').innerHTML, /1W\s*-\s*0L/);
+  assert.match(freshPage.elements.get('stats-partner-filter').innerHTML, /value="Elena"/);
+  assert.match(freshPage.elements.get('stats-partner-filter').innerHTML, /value="Alex"/);
+
+  // Wipe again and restore via JSON File Upload
+  storage.clear();
+  const wipedStore2 = matchStoreMod.createMatchStore(storage);
+  const wipedHandler2 = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store: wipedStore2 });
+  const filePage = mountConfigPage(wipedHandler2, pebbleHarness);
+  await filePage.flushMicrotasks();
+
+  const fileInput = filePage.elements.get('input-import-file');
+  fileInput.files = [{
+    name: 'backup.json',
+    text: async () => downloadedJson
+  }];
+  fileInput.dispatchEvent({ type: 'change', target: fileInput, preventDefault() {} });
+  await filePage.flushMicrotasks();
+
+  assert.equal(wipedStore2.count(), 2);
+  assert.equal(wipedStore2.getMatch(601).notes, 'Solid serves\nGreat bandeja');
+  assert.match(filePage.elements.get('history-list').innerHTML, /data-match-id="601"/);
+  assert.match(filePage.elements.get('stats-content').innerHTML, /100\.0%/);
+});
+
+test('config.html Backup & Restore performs duplicate-safe merge and rejects malformed JSON without mutating localStorage', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  const winHist = [];
+  for (let i = 0; i < 48; i += 1) winHist.push(O.ME_WINNER);
+  const lossHist = [];
+  for (let i = 0; i < 48; i += 1) lossHist.push(O.OPP_WINNER);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 701, startTs: 1700300000, endTs: 1700303600,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: winHist
+  }));
+  store.updateMatchMetadata(701, { partner: 'OriginalPartner' });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+  page.elements.get('tab-backup').click();
+  await page.flushMicrotasks();
+
+  // Merge payload: duplicate 701 (attempted overwrite) + new 702 (Completed LOSS)
+  const mergeJson = JSON.stringify({
+    app: 'padel-stats',
+    schema_version: 1,
+    matches: [
+      {
+        match_id: 701,
+        start_timestamp: 1700300000,
+        end_timestamp: 1700303600,
+        format: scoring.MatchFormat.BEST_OF_3,
+        deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+        status: scoring.MatchStatus.COMPLETED,
+        history_len: 48,
+        packed_history: scoring.packHistory(winHist),
+        partner: 'OverwrittenPartner'
+      },
+      {
+        match_id: 702,
+        start_timestamp: 1700310000,
+        end_timestamp: 1700313600,
+        format: scoring.MatchFormat.BEST_OF_3,
+        deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+        status: scoring.MatchStatus.COMPLETED,
+        history_len: 48,
+        packed_history: scoring.packHistory(lossHist),
+        partner: 'Sam'
+      }
+    ]
+  });
+
+  page.elements.get('input-paste-json').value = mergeJson;
+  page.elements.get('btn-restore-paste').click();
+  await page.flushMicrotasks();
+
+  assert.equal(store.count(), 2);
+  assert.equal(store.getMatch(701).partner, 'OriginalPartner');
+  assert.equal(store.getMatch(702).partner, 'Sam');
+  assert.match(page.elements.get('backup-import-status').textContent, /1.*imported|Restored 1/i);
+  assert.match(page.elements.get('backup-import-status').textContent, /1.*skip|duplicate/i);
+  // Aggregate Stats refreshed immediately: 1W-1L = 50.0%
+  assert.match(page.elements.get('stats-content').innerHTML, /50\.0%/);
+  assert.match(page.elements.get('stats-content').innerHTML, /1W\s*-\s*1L/);
+
+  // Snapshot localStorage and test malformed JSON rejection
+  const snapshotBefore = storage.getItem(matchStoreMod.STORAGE_KEY);
+
+  page.elements.get('input-paste-json').value = '{broken json!!!';
+  page.elements.get('btn-restore-paste').click();
+  await page.flushMicrotasks();
+
+  const statusEl = page.elements.get('backup-import-status');
+  assert.equal(statusEl.classList.contains('is-error'), true);
+  assert.match(statusEl.textContent, /invalid json/i);
+  assert.equal(storage.getItem(matchStoreMod.STORAGE_KEY), snapshotBefore);
+
+  // Schema-invalid JSON rejection
+  page.elements.get('input-paste-json').value = JSON.stringify({
+    app: 'padel-stats',
+    schema_version: 1,
+    matches: [{ match_id: 0 }]
+  });
+  page.elements.get('btn-restore-paste').click();
+  await page.flushMicrotasks();
+
+  assert.equal(statusEl.classList.contains('is-error'), true);
+  assert.match(statusEl.textContent, /match_id/i);
+  assert.equal(storage.getItem(matchStoreMod.STORAGE_KEY), snapshotBefore);
+});
+
+test('config.html CSV export (download + copy) and WebView clipboard fallbacks work cleanly', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 801, startTs: 1700400000, endTs: 1700401800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.ME_WINNER, O.PARTNER_WINNER, O.ME_UE]
+  }));
+  store.updateMatchMetadata(801, {
+    partner: 'Alex, Sr.',
+    opponents: 'Marco "Ace" & Luis',
+    notes: 'Line 1\nLine 2, strong net'
+  });
+
+  // 1) WebView where navigator.clipboard is unavailable -> execCommand('copy') fallback succeeds
+  const pageFallback = mountConfigPage(syncHandler, pebbleHarness, {
+    clipboardMode: 'none',
+    execCommandCopy: true
+  });
+  await pageFallback.flushMicrotasks();
+  pageFallback.elements.get('tab-backup').click();
+  await pageFallback.flushMicrotasks();
+
+  pageFallback.elements.get('btn-download-csv').click();
+  await pageFallback.flushMicrotasks();
+  assert.equal(pageFallback.downloads.length, 1);
+  assert.match(pageFallback.downloads[0].filename, /^padel-stats-matches-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert.ok(pageFallback.downloads[0].content.includes('"Alex, Sr."'));
+  assert.ok(pageFallback.downloads[0].content.includes('"Marco ""Ace"" & Luis"'));
+  assert.ok(pageFallback.downloads[0].content.includes('"Line 1\nLine 2, strong net"'));
+
+  pageFallback.elements.get('btn-copy-csv').click();
+  await pageFallback.flushMicrotasks();
+  assert.equal(pageFallback.execCopyCalls.length, 1);
+  assert.equal(pageFallback.execCopyCalls[0], pageFallback.downloads[0].content);
+
+  // 2) Strict WebView where BOTH navigator.clipboard rejects AND execCommand fails -> manual copy textarea revealed
+  const pageStrict = mountConfigPage(syncHandler, pebbleHarness, {
+    clipboardMode: 'reject',
+    execCommandCopy: false
+  });
+  await pageStrict.flushMicrotasks();
+  pageStrict.elements.get('tab-backup').click();
+  await pageStrict.flushMicrotasks();
+
+  pageStrict.elements.get('btn-copy-json').click();
+  await pageStrict.flushMicrotasks();
+  const manualBox = pageStrict.elements.get('backup-manual-copy-box');
+  const manualTa = pageStrict.elements.get('backup-manual-copy');
+  assert.equal(manualBox.hidden, false);
+  assert.equal(JSON.parse(manualTa.value).matches[0].match_id, 801);
 });
 

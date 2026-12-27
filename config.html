@@ -297,6 +297,72 @@
       margin-top: 8px;
     }
 
+    .backup-card-title {
+      margin: 0 0 6px;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .backup-desc {
+      margin: 0 0 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .backup-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .backup-divider {
+      margin: 14px 0;
+      border: 0;
+      border-top: 1px solid var(--border);
+    }
+
+    .file-input {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+
+    .mono-textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      resize: vertical;
+    }
+
+    .manual-copy-box {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .backup-status {
+      margin-top: 10px;
+      min-height: 18px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--win);
+    }
+
+    .backup-status.is-error {
+      color: var(--loss);
+    }
+
     .container {
       max-width: 680px;
       margin: 0 auto;
@@ -613,6 +679,7 @@
     <nav id="app-tabs" class="app-tabs" role="tablist" aria-label="Companion Views">
       <button type="button" id="tab-history" class="tab-btn is-active" data-tab="history" role="tab" aria-selected="true">Match History</button>
       <button type="button" id="tab-stats" class="tab-btn" data-tab="stats" role="tab" aria-selected="false">Aggregate Stats</button>
+      <button type="button" id="tab-backup" class="tab-btn" data-tab="backup" role="tab" aria-selected="false">Backup &amp; Restore</button>
     </nav>
 
     <section id="view-history" data-view="history">
@@ -627,6 +694,64 @@
         </select>
       </div>
       <div id="stats-content"></div>
+    </section>
+
+    <section id="view-backup" data-view="backup" hidden>
+      <div class="card">
+        <h2 class="backup-card-title">Export Full Backup (JSON)</h2>
+        <p class="backup-desc">
+          Exports all archived Match Records (including packed &amp; unpacked Point history, Match Status, timestamps, and edited Partner/Opponents/court/notes metadata) for lossless restore.
+        </p>
+        <div class="backup-actions">
+          <button type="button" id="btn-download-json" class="btn btn-primary">Download JSON</button>
+          <button type="button" id="btn-copy-json" class="btn">Copy JSON</button>
+        </div>
+
+        <hr class="backup-divider">
+
+        <h2 class="backup-card-title">Export Summary Table (CSV)</h2>
+        <p class="backup-desc">
+          Exports a spreadsheet-ready flat table of all archived Match Records (date, format, status, set scores, Partner, Opponents, per-outcome totals, Net Differential, and notes).
+        </p>
+        <div class="backup-actions">
+          <button type="button" id="btn-download-csv" class="btn btn-primary">Download CSV</button>
+          <button type="button" id="btn-copy-csv" class="btn">Copy CSV</button>
+        </div>
+
+        <div id="backup-export-status" class="backup-status"></div>
+
+        <div id="backup-manual-copy-box" class="manual-copy-box" hidden>
+          <label class="form-field" for="backup-manual-copy">
+            <span>Manual Copy Fallback (select all &amp; copy)</span>
+            <textarea id="backup-manual-copy" class="mono-textarea" rows="5" readonly></textarea>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="backup-card-title">Restore from JSON Backup</h2>
+        <p class="backup-desc">
+          Validates the backup schema and merges Match Records idempotently by match_id without overwriting or duplicating existing records.
+        </p>
+
+        <label class="form-field" for="input-import-file">
+          <span>Import JSON File</span>
+          <input type="file" id="input-import-file" class="file-input" accept=".json,application/json">
+        </label>
+
+        <hr class="backup-divider">
+
+        <label class="form-field" for="input-paste-json">
+          <span>Paste JSON to Restore</span>
+          <textarea id="input-paste-json" class="mono-textarea" rows="6" placeholder="Paste exported Padel Stats JSON backup here..."></textarea>
+        </label>
+        <div class="form-actions">
+          <button type="button" id="btn-restore-paste" class="btn btn-primary">Restore from Pasted JSON</button>
+          <button type="button" id="btn-clear-paste" class="btn">Clear</button>
+        </div>
+
+        <div id="backup-import-status" class="backup-status"></div>
+      </div>
     </section>
 
     <section id="view-detail" hidden>
@@ -724,7 +849,8 @@
 
       var TABS = [
         { id: 'history', tabElId: 'tab-history', viewElId: 'view-history', onEnter: function () { return refreshHistory(); } },
-        { id: 'stats', tabElId: 'tab-stats', viewElId: 'view-stats', onEnter: function () { return refreshAggregateStats(); } }
+        { id: 'stats', tabElId: 'tab-stats', viewElId: 'view-stats', onEnter: function () { return refreshAggregateStats(); } },
+        { id: 'backup', tabElId: 'tab-backup', viewElId: 'view-backup', onEnter: function () { return refreshBackupView(); } }
       ];
 
       function escapeHtml(str) {
@@ -1261,6 +1387,208 @@
         return refreshAggregateStats(partner);
       }
 
+      function refreshBackupView() {
+        setStatusText('Backup & Restore');
+        return Promise.resolve(null);
+      }
+
+      function setBackupStatus(elId, message, isError) {
+        var el = document.getElementById(elId);
+        if (!el) return;
+        el.textContent = message || '';
+        el.classList.toggle('is-error', Boolean(isError));
+      }
+
+      function showManualCopyBox(text) {
+        var box = document.getElementById('backup-manual-copy-box');
+        var ta = document.getElementById('backup-manual-copy');
+        if (ta) {
+          ta.value = text;
+          if (typeof ta.focus === 'function') ta.focus();
+          if (typeof ta.select === 'function') ta.select();
+        }
+        if (box) {
+          box.hidden = false;
+        }
+      }
+
+      function hideManualCopyBox() {
+        var box = document.getElementById('backup-manual-copy-box');
+        if (box) box.hidden = true;
+      }
+
+      function triggerFileDownload(filename, mimeType, content) {
+        if (typeof document.createElement !== 'function') {
+          return false;
+        }
+        var link = document.createElement('a');
+        var usedBlobUrl = false;
+        var url = '';
+        try {
+          if (typeof global.Blob === 'function' && global.URL && typeof global.URL.createObjectURL === 'function') {
+            var blob = new global.Blob([content], { type: mimeType || 'application/octet-stream' });
+            url = global.URL.createObjectURL(blob);
+            usedBlobUrl = true;
+          } else {
+            url = 'data:' + (mimeType || 'text/plain;charset=utf-8') + ',' + encodeURIComponent(content);
+          }
+          link.href = url;
+          link.download = filename;
+          if (document.body && typeof document.body.appendChild === 'function') {
+            document.body.appendChild(link);
+          }
+          if (typeof link.click === 'function') {
+            link.click();
+          }
+          if (document.body && typeof document.body.removeChild === 'function') {
+            document.body.removeChild(link);
+          }
+          if (usedBlobUrl && global.URL && typeof global.URL.revokeObjectURL === 'function') {
+            global.URL.revokeObjectURL(url);
+          }
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function fallbackExecCommandCopy(text) {
+        if (typeof document.createElement !== 'function' ||
+            !document.body ||
+            typeof document.body.appendChild !== 'function' ||
+            typeof document.execCommand !== 'function') {
+          return false;
+        }
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        if (ta.style) {
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+        }
+        document.body.appendChild(ta);
+        var ok = false;
+        try {
+          if (typeof ta.focus === 'function') ta.focus();
+          if (typeof ta.select === 'function') ta.select();
+          if (typeof ta.setSelectionRange === 'function') {
+            ta.setSelectionRange(0, text.length);
+          }
+          ok = Boolean(document.execCommand('copy'));
+        } catch (e) {
+          ok = false;
+        }
+        if (typeof document.body.removeChild === 'function') {
+          document.body.removeChild(ta);
+        }
+        return ok;
+      }
+
+      function copyTextToClipboard(text) {
+        if (global.navigator && global.navigator.clipboard &&
+            typeof global.navigator.clipboard.writeText === 'function') {
+          return Promise.resolve().then(function () {
+            return global.navigator.clipboard.writeText(text);
+          }).then(function () {
+            return { copied: true, method: 'clipboard' };
+          }, function () {
+            if (fallbackExecCommandCopy(text)) {
+              return { copied: true, method: 'execCommand' };
+            }
+            return { copied: false, method: 'manual' };
+          });
+        }
+        if (fallbackExecCommandCopy(text)) {
+          return Promise.resolve({ copied: true, method: 'execCommand' });
+        }
+        return Promise.resolve({ copied: false, method: 'manual' });
+      }
+
+      function runExport(messageType, label, mode) {
+        hideManualCopyBox();
+        return sendToPkjs({ type: messageType }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            var errMsg = reply && reply.error ? reply.error : 'Export failed';
+            setBackupStatus('backup-export-status', errMsg, true);
+            return reply;
+          }
+          var countLabel = reply.match_count + (reply.match_count === 1 ? ' match' : ' matches');
+          if (mode === 'download') {
+            var ok = triggerFileDownload(reply.filename, reply.mime_type, reply.content);
+            if (ok) {
+              setBackupStatus('backup-export-status', 'Downloaded ' + label + ' (' + countLabel + '): ' + reply.filename, false);
+            } else {
+              showManualCopyBox(reply.content);
+              setBackupStatus('backup-export-status', 'File download blocked in WebView — copy ' + label + ' below.', false);
+            }
+            return reply;
+          }
+          return copyTextToClipboard(reply.content).then(function (copyRes) {
+            if (copyRes.copied) {
+              setBackupStatus('backup-export-status', 'Copied ' + label + ' (' + countLabel + ') to clipboard.', false);
+            } else {
+              showManualCopyBox(reply.content);
+              setBackupStatus('backup-export-status', 'Clipboard blocked in WebView — copy ' + label + ' manually below.', false);
+            }
+            return reply;
+          });
+        });
+      }
+
+      function downloadJsonBackup() {
+        return runExport('export_json', 'JSON backup', 'download');
+      }
+
+      function copyJsonBackup() {
+        return runExport('export_json', 'JSON backup', 'copy');
+      }
+
+      function downloadCsvExport() {
+        return runExport('export_csv', 'CSV summary', 'download');
+      }
+
+      function copyCsvExport() {
+        return runExport('export_csv', 'CSV summary', 'copy');
+      }
+
+      function importJsonBackup(rawJson) {
+        return sendToPkjs({ type: 'import_json', json: rawJson }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            var errMsg = reply && reply.error ? reply.error : 'Invalid backup JSON.';
+            setBackupStatus('backup-import-status', 'Restore failed: ' + errMsg, true);
+            setStatusText('Restore failed');
+            return reply;
+          }
+          var summaryMsg = 'Restored ' + reply.imported +
+            (reply.imported === 1 ? ' match' : ' matches') +
+            ' (' + reply.skipped + ' duplicate' + (reply.skipped === 1 ? '' : 's') +
+            ' skipped, ' + reply.total + ' total).';
+          setBackupStatus('backup-import-status', summaryMsg, false);
+          return Promise.all([refreshHistory(), refreshAggregateStats()]).then(function () {
+            setStatusText(summaryMsg);
+            return reply;
+          });
+        });
+      }
+
+      function readFileAsText(file) {
+        if (!file) {
+          return Promise.reject(new Error('No file selected.'));
+        }
+        if (typeof file.text === 'function') {
+          return file.text();
+        }
+        if (typeof global.FileReader === 'function') {
+          return new Promise(function (resolve, reject) {
+            var reader = new global.FileReader();
+            reader.onload = function () { resolve(String(reader.result || '')); };
+            reader.onerror = function () { reject(new Error('Could not read file.')); };
+            reader.readAsText(file);
+          });
+        }
+        return Promise.reject(new Error('File reading is not supported in this WebView. Use Paste JSON instead.'));
+      }
+
       function openMatchDetail(matchId) {
         var id = Number(matchId);
         state.activeMatchId = id;
@@ -1370,6 +1698,8 @@
               openMatchDetail(state.activeMatchId);
             } else if (state.activeTab === 'stats') {
               refreshAggregateStats();
+            } else if (state.activeTab === 'backup') {
+              refreshHistory();
             } else {
               refreshHistory();
             }
@@ -1448,12 +1778,75 @@
             setPartnerFilter(val);
           });
         }
+
+        var btnDownloadJson = document.getElementById('btn-download-json');
+        if (btnDownloadJson) {
+          btnDownloadJson.addEventListener('click', function () {
+            downloadJsonBackup();
+          });
+        }
+
+        var btnCopyJson = document.getElementById('btn-copy-json');
+        if (btnCopyJson) {
+          btnCopyJson.addEventListener('click', function () {
+            copyJsonBackup();
+          });
+        }
+
+        var btnDownloadCsv = document.getElementById('btn-download-csv');
+        if (btnDownloadCsv) {
+          btnDownloadCsv.addEventListener('click', function () {
+            downloadCsvExport();
+          });
+        }
+
+        var btnCopyCsv = document.getElementById('btn-copy-csv');
+        if (btnCopyCsv) {
+          btnCopyCsv.addEventListener('click', function () {
+            copyCsvExport();
+          });
+        }
+
+        var btnRestorePaste = document.getElementById('btn-restore-paste');
+        if (btnRestorePaste) {
+          btnRestorePaste.addEventListener('click', function () {
+            var pasteEl = document.getElementById('input-paste-json');
+            importJsonBackup(pasteEl ? pasteEl.value : '');
+          });
+        }
+
+        var btnClearPaste = document.getElementById('btn-clear-paste');
+        if (btnClearPaste) {
+          btnClearPaste.addEventListener('click', function () {
+            var pasteEl = document.getElementById('input-paste-json');
+            if (pasteEl) pasteEl.value = '';
+            setBackupStatus('backup-import-status', '', false);
+          });
+        }
+
+        var inputImportFile = document.getElementById('input-import-file');
+        if (inputImportFile) {
+          inputImportFile.addEventListener('change', function (event) {
+            var target = event && event.target ? event.target : inputImportFile;
+            var file = target && target.files && target.files.length > 0 ? target.files[0] : null;
+            if (!file) return;
+            readFileAsText(file).then(function (text) {
+              if (target) target.value = '';
+              return importJsonBackup(text);
+            }).catch(function (err) {
+              if (target) target.value = '';
+              var msg = err && err.message ? err.message : 'Could not read selected file.';
+              setBackupStatus('backup-import-status', 'Restore failed: ' + msg, true);
+            });
+          });
+        }
       }
 
       function initBridge() {
         applyVisibleTab('history');
         var confirmBox = document.getElementById('delete-confirm-box');
         if (confirmBox) confirmBox.hidden = true;
+        hideManualCopyBox();
         bindDomEvents();
 
         if (!global.Pebble || typeof global.Pebble.addEventListener !== 'function') {
@@ -1492,6 +1885,11 @@
         openMatchDetail: openMatchDetail,
         saveActiveMetadata: saveActiveMetadata,
         deleteActiveMatch: deleteActiveMatch,
+        downloadJsonBackup: downloadJsonBackup,
+        copyJsonBackup: copyJsonBackup,
+        downloadCsvExport: downloadCsvExport,
+        copyCsvExport: copyCsvExport,
+        importJsonBackup: importJsonBackup,
         showHistory: showHistory,
         getState: function () { return state; }
       };

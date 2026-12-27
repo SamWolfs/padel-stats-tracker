@@ -421,3 +421,234 @@ test('get_aggregate_stats serves Partner-filtered Aggregate Stats and updates af
   assert.equal(afterDelete.stats.win_rate_pct, 100);
   assert.deepEqual(afterDelete.stats.partners, ['Elena']);
 });
+
+test('export_json -> wipe -> import_json round-trip restores Match Records with Point logs and metadata', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  const hist1 = [];
+  for (let i = 0; i < 48; i += 1) hist1.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+  const hist2 = [O.ME_WINNER, O.OPP_UE, O.ME_UE, O.PARTNER_UE, O.OPP_WINNER];
+
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 801,
+    startTs: 1700400000,
+    endTs: 1700403600,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED,
+    history: hist1
+  }));
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 802,
+    startTs: 1700410000,
+    endTs: 1700411200,
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history: hist2
+  }));
+  handler.handleConfigMessage({
+    type: 'update_match_metadata',
+    match_id: 801,
+    partner: 'Elena',
+    opponents: 'Marco & Luis',
+    court: 'Court 4',
+    notes: 'Great net play\nWatch cross-court lob'
+  }, () => {});
+
+  let exported = null;
+  handler.handleConfigMessage({ type: 'export_json' }, (r) => { exported = r; });
+  assert.equal(exported.ok, true);
+  assert.equal(exported.match_count, 2);
+  assert.match(exported.filename, /^padel-stats-backup-\d{4}-\d{2}-\d{2}\.json$/);
+  assert.equal(exported.mime_type, 'application/json');
+
+  // Wipe localStorage completely and create a fresh store/handler (simulating phone switch/reinstall)
+  storage.clear();
+  const freshStore = matchStoreMod.createMatchStore(storage);
+  assert.equal(freshStore.count(), 0);
+  const freshHandler = syncHandlerMod.createSyncHandler({ pebble, store: freshStore });
+
+  let importReply = null;
+  freshHandler.handleConfigMessage({ type: 'import_json', json: exported.content }, (r) => { importReply = r; });
+  assert.equal(importReply.ok, true);
+  assert.equal(importReply.imported, 2);
+  assert.equal(importReply.skipped, 0);
+  assert.equal(importReply.total, 2);
+
+  // Reload from localStorage to verify full persistence
+  const reloadedStore = matchStoreMod.createMatchStore(storage);
+  assert.equal(reloadedStore.count(), 2);
+  const restored801 = reloadedStore.getMatch(801);
+  assert.equal(restored801.partner, 'Elena');
+  assert.equal(restored801.opponents, 'Marco & Luis');
+  assert.equal(restored801.court, 'Court 4');
+  assert.equal(restored801.notes, 'Great net play\nWatch cross-court lob');
+  assert.deepEqual(scoring.unpackHistory(restored801.packed_history, restored801.history_len), hist1);
+
+  const restored802 = reloadedStore.getMatch(802);
+  assert.equal(restored802.status, scoring.MatchStatus.OPEN_ENDED);
+  assert.equal(restored802.deuce_rule, scoring.DeuceRule.ADVANTAGE);
+  assert.deepEqual(scoring.unpackHistory(restored802.packed_history, restored802.history_len), hist2);
+});
+
+test('import_json merges idempotently on match_id and rejects malformed backups without mutating localStorage', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 901,
+    startTs: 1700500000,
+    endTs: 1700501000,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER, O.PARTNER_WINNER]
+  }));
+  store.updateMatchMetadata(901, { partner: 'ExistingPartner', notes: 'Keep me' });
+
+  // Build backup containing duplicate 901 (with different metadata) + new 902 + duplicate 902 inside file
+  const backupPayload = JSON.stringify({
+    app: 'padel-stats',
+    schema_version: 1,
+    matches: [
+      {
+        match_id: 901,
+        start_timestamp: 1700500000,
+        end_timestamp: 1700501000,
+        format: scoring.MatchFormat.BEST_OF_3,
+        deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+        status: scoring.MatchStatus.INCOMPLETE,
+        history_len: 2,
+        packed_history: scoring.packHistory([O.ME_WINNER, O.PARTNER_WINNER]),
+        partner: 'ShouldNotOverwrite',
+        notes: 'Overwritten'
+      },
+      {
+        match_id: 902,
+        start_timestamp: 1700510000,
+        end_timestamp: 1700511000,
+        format: scoring.MatchFormat.OPEN_ENDED,
+        deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+        status: scoring.MatchStatus.OPEN_ENDED,
+        history_len: 2,
+        packed_history: scoring.packHistory([O.OPP_UE, O.ME_WINNER]),
+        partner: 'NewPartner'
+      },
+      {
+        match_id: 902,
+        start_timestamp: 1700510000,
+        end_timestamp: 1700511000,
+        format: scoring.MatchFormat.OPEN_ENDED,
+        deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+        status: scoring.MatchStatus.OPEN_ENDED,
+        history_len: 2,
+        packed_history: scoring.packHistory([O.OPP_UE, O.ME_WINNER]),
+        partner: 'DuplicateInFile'
+      }
+    ]
+  });
+
+  let mergeReply = null;
+  handler.handleConfigMessage({ type: 'import_json', json: backupPayload }, (r) => { mergeReply = r; });
+  assert.equal(mergeReply.ok, true);
+  assert.equal(mergeReply.imported, 1);
+  assert.equal(mergeReply.skipped, 2);
+  assert.equal(mergeReply.total, 2);
+  assert.equal(store.getMatch(901).partner, 'ExistingPartner');
+  assert.equal(store.getMatch(901).notes, 'Keep me');
+  assert.equal(store.getMatch(902).partner, 'NewPartner');
+
+  // Re-importing the exact same payload is completely idempotent
+  let repeatReply = null;
+  handler.handleConfigMessage({ type: 'import_json', json: backupPayload }, (r) => { repeatReply = r; });
+  assert.equal(repeatReply.ok, true);
+  assert.equal(repeatReply.imported, 0);
+  assert.equal(repeatReply.skipped, 3);
+  assert.equal(repeatReply.total, 2);
+
+  // Snapshot raw localStorage before attempting malformed imports
+  const rawBefore = storage.getItem(matchStoreMod.STORAGE_KEY);
+
+  // Malformed JSON syntax
+  let badReply1 = null;
+  handler.handleConfigMessage({ type: 'import_json', json: '{broken' }, (r) => { badReply1 = r; });
+  assert.equal(badReply1.ok, false);
+  assert.match(badReply1.error, /invalid json/i);
+  assert.equal(storage.getItem(matchStoreMod.STORAGE_KEY), rawBefore);
+
+  // Atomicity: first record valid (903), second record invalid (bad match_id) -> NEITHER is saved
+  const partialBad = JSON.stringify({
+    app: 'padel-stats',
+    schema_version: 1,
+    matches: [
+      {
+        match_id: 903,
+        start_timestamp: 1700520000,
+        end_timestamp: 1700521000,
+        format: scoring.MatchFormat.BEST_OF_3,
+        deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+        status: scoring.MatchStatus.INCOMPLETE,
+        history_len: 1,
+        packed_history: scoring.packHistory([O.ME_WINNER])
+      },
+      {
+        match_id: -5,
+        start_timestamp: 1700520000,
+        end_timestamp: 1700521000,
+        format: scoring.MatchFormat.BEST_OF_3,
+        deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+        status: scoring.MatchStatus.INCOMPLETE,
+        history_len: 1,
+        packed_history: scoring.packHistory([O.ME_WINNER])
+      }
+    ]
+  });
+  let badReply2 = null;
+  handler.handleConfigMessage({ type: 'import_json', json: partialBad }, (r) => { badReply2 = r; });
+  assert.equal(badReply2.ok, false);
+  assert.match(badReply2.error, /index 1/i);
+  assert.equal(store.getMatch(903), null);
+  assert.equal(store.count(), 2);
+  assert.equal(storage.getItem(matchStoreMod.STORAGE_KEY), rawBefore);
+});
+
+test('export_csv returns RFC 4180 summary table with filename and edited metadata', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 950,
+    startTs: 1700600000,
+    endTs: 1700601800,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER, O.PARTNER_WINNER, O.ME_UE]
+  }));
+  store.updateMatchMetadata(950, {
+    partner: 'Alex',
+    opponents: 'Marco, Luis',
+    notes: 'Said "great lob"\nNext set tighter'
+  });
+
+  let csvReply = null;
+  handler.handleConfigMessage({ type: 'export_csv' }, (r) => { csvReply = r; });
+  assert.equal(csvReply.ok, true);
+  assert.equal(csvReply.match_count, 1);
+  assert.match(csvReply.filename, /^padel-stats-matches-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert.match(csvReply.mime_type, /^text\/csv/);
+  assert.match(csvReply.content, /^match_id,date,format,/);
+  assert.ok(csvReply.content.includes('"Marco, Luis"'));
+  assert.ok(csvReply.content.includes('"Said ""great lob""\nNext set tighter"'));
+});
