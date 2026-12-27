@@ -1,12 +1,15 @@
 /* Padel Stats PebbleKit JS entry point (ES2015 for Webpack 1 / Acorn 3). */
 var messageKeys = require('message_keys');
 var matchStoreMod = require('./match_store');
+var settingsStoreMod = require('./settings_store');
 var syncHandlerMod = require('./sync_handler');
 
 var store = matchStoreMod.createMatchStore(localStorage);
+var settingsStore = settingsStoreMod.createSettingsStore(localStorage);
 var syncHandler = syncHandlerMod.createSyncHandler({
   pebble: Pebble,
   store: store,
+  settingsStore: settingsStore,
   messageKeys: messageKeys
 });
 

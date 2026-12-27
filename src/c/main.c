@@ -11,7 +11,9 @@
 #include "ui_confirm.h"
 #include "ui_format.h"
 #include "ui_menu.h"
+#include "ui_settings.h"
 #include "ui_summary.h"
+#include "watch_settings.h"
 
 #define MULTI_CLICK_TIMEOUT_MS 280U
 #define LONG_CLICK_DELAY_MS 500U
@@ -236,6 +238,9 @@ static void on_discard_and_reset(void) {
 }
 
 static void on_settings_changed(void) {
+  if (!s_settings.haptics_enabled) {
+    vibes_cancel();
+  }
   bool applied = scoring_apply_rule_defaults(&s_match_log, &s_match_state,
                                              s_settings.default_format,
                                              s_settings.default_deuce_rule);
@@ -249,6 +254,108 @@ static void on_settings_changed(void) {
   APP_LOG(APP_LOG_LEVEL_INFO, "settings_changed applied_now=%d saved=%d",
           (int)applied, (int)(res == STORAGE_OK));
   request_redraw();
+}
+
+static bool read_tuple_int32(const Tuple *t, int32_t *out) {
+  if (!t || !out) {
+    return false;
+  }
+  if (t->type == TUPLE_INT) {
+    if (t->length == 1) {
+      *out = (int32_t)t->value->int8;
+      return true;
+    }
+    if (t->length == 2) {
+      *out = (int32_t)t->value->int16;
+      return true;
+    }
+    if (t->length == 4) {
+      *out = t->value->int32;
+      return true;
+    }
+    return false;
+  }
+  if (t->type == TUPLE_UINT) {
+    if (t->length == 1) {
+      *out = (int32_t)t->value->uint8;
+      return true;
+    }
+    if (t->length == 2) {
+      *out = (int32_t)t->value->uint16;
+      return true;
+    }
+    if (t->length == 4) {
+      *out = (int32_t)t->value->uint32;
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+static void on_app_message_inbox(DictionaryIterator *iterator, void *ctx) {
+  (void)ctx;
+  if (!iterator) {
+    return;
+  }
+
+  Tuple *t_fmt = dict_find(iterator, MESSAGE_KEY_CFG_FORMAT);
+  Tuple *t_deuce = dict_find(iterator, MESSAGE_KEY_CFG_DEUCE);
+  Tuple *t_hap = dict_find(iterator, MESSAGE_KEY_CFG_HAPTICS);
+  Tuple *t_map = dict_find(iterator, MESSAGE_KEY_CFG_BUTTON_MAP);
+
+  if (!t_fmt && !t_deuce && !t_hap && !t_map) {
+    return;
+  }
+
+  int32_t fmt = -1;
+  int32_t deuce = -1;
+  int32_t hap = -1;
+  WatchSettings incoming;
+  bool valid = read_tuple_int32(t_fmt, &fmt) &&
+               read_tuple_int32(t_deuce, &deuce) &&
+               read_tuple_int32(t_hap, &hap) &&
+               t_map && t_map->type == TUPLE_BYTE_ARRAY &&
+               watch_settings_decode_and_validate(fmt, deuce, hap,
+                                                  t_map->value->data,
+                                                  (size_t)t_map->length,
+                                                  &incoming);
+  if (!valid) {
+    APP_LOG(APP_LOG_LEVEL_WARNING, "settings_rx rejected invalid payload");
+    return;
+  }
+
+  bool rules_applied_now = false;
+  if (!watch_settings_apply(&s_storage, &s_settings, &s_match_log, &s_match_state,
+                            &incoming, &rules_applied_now)) {
+    APP_LOG(APP_LOG_LEVEL_WARNING, "settings_rx apply failed");
+    return;
+  }
+
+  if (!s_settings.haptics_enabled) {
+    vibes_cancel();
+  }
+
+  ui_settings_notify_updated();
+  request_redraw();
+
+  APP_LOG(APP_LOG_LEVEL_INFO,
+          "settings_rx rules_now=%d fmt=%d/%d deuce=%d/%d hap=%d",
+          (int)rules_applied_now,
+          (int)s_settings.default_format,
+          (int)s_match_log.format,
+          (int)s_settings.default_deuce_rule,
+          (int)s_match_log.deuce_rule,
+          (int)s_settings.haptics_enabled);
+  APP_LOG(APP_LOG_LEVEL_INFO,
+          "settings_map cross_pol=%d map=%d,%d,%d,%d,%d,%d",
+          (int)ui_format_mapping_crosses_polarity(s_settings.button_map),
+          (int)s_settings.button_map[0],
+          (int)s_settings.button_map[1],
+          (int)s_settings.button_map[2],
+          (int)s_settings.button_map[3],
+          (int)s_settings.button_map[4],
+          (int)s_settings.button_map[5]);
 }
 
 static void on_sync_state_changed(uint8_t pending_count, SyncState state, void *ctx) {
@@ -536,12 +643,14 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   int16_t header_y = scoreboard_h + 2;
   int16_t header_h = 20;
   graphics_context_set_text_color(ctx, GColorMintGreen);
-  graphics_draw_text(ctx, "+ WON (UP)", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+  graphics_draw_text(ctx, ui_format_won_column_header(s_settings.button_map),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                      GRect(2, header_y, mid_x - 4, header_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
   graphics_context_set_text_color(ctx, GColorSunsetOrange);
-  graphics_draw_text(ctx, "- LOST (DN)", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+  graphics_draw_text(ctx, ui_format_lost_column_header(s_settings.button_map),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                      GRect(mid_x + 2, header_y, w - mid_x - 4, header_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
@@ -707,7 +816,10 @@ static void init(void) {
   }
 
   sync_pebble_init(&s_sync, &s_storage, on_sync_state_changed, NULL);
-  sync_flush(&s_sync);
+  sync_pebble_set_inbox_callback(on_app_message_inbox, NULL);
+  if (!sync_flush(&s_sync)) {
+    sync_pebble_send_watch_ready();
+  }
 }
 
 static void deinit(void) {

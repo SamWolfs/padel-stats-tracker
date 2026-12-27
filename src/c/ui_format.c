@@ -96,3 +96,28 @@ void ui_format_net_diff(int16_t diff, char *buf, size_t buf_size) {
     snprintf(buf, buf_size, "%d", (int)diff);
   }
 }
+
+bool ui_format_mapping_crosses_polarity(const PointOutcome button_map[GESTURE_COUNT]) {
+  if (!button_map) {
+    return false;
+  }
+  for (int i = GESTURE_UP_SINGLE; i <= GESTURE_UP_LONG; i++) {
+    if (!scoring_is_our_team_point(button_map[i])) {
+      return true;
+    }
+  }
+  for (int i = GESTURE_DOWN_SINGLE; i <= GESTURE_DOWN_LONG; i++) {
+    if (scoring_is_our_team_point(button_map[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const char *ui_format_won_column_header(const PointOutcome button_map[GESTURE_COUNT]) {
+  return ui_format_mapping_crosses_polarity(button_map) ? "+ WON" : "+ WON (UP)";
+}
+
+const char *ui_format_lost_column_header(const PointOutcome button_map[GESTURE_COUNT]) {
+  return ui_format_mapping_crosses_polarity(button_map) ? "- LOST" : "- LOST (DN)";
+}

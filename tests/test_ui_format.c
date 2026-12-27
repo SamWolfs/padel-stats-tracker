@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_state.h"
 #include "scoring.h"
 #include "ui_format.h"
 
@@ -102,10 +103,67 @@ static void test_set_scores_and_net_diff(void) {
   printf("PASS test_set_scores_and_net_diff\n");
 }
 
+static void test_column_headers_and_polarity(void) {
+  /* Default mapping: all Won on UP (0..2), all Lost on DOWN (3..5) */
+  PointOutcome default_map[GESTURE_COUNT] = {
+    OUTCOME_ME_WINNER,
+    OUTCOME_PARTNER_WINNER,
+    OUTCOME_OPP_UE,
+    OUTCOME_ME_UE,
+    OUTCOME_PARTNER_UE,
+    OUTCOME_OPP_WINNER
+  };
+  assert(!ui_format_mapping_crosses_polarity(default_map));
+  assert(strcmp(ui_format_won_column_header(default_map), "+ WON (UP)") == 0);
+  assert(strcmp(ui_format_lost_column_header(default_map), "- LOST (DN)") == 0);
+
+  /* Custom permutation that preserves UP=Won and DOWN=Lost keeps (UP)/(DN) subtitles */
+  PointOutcome same_polarity[GESTURE_COUNT] = {
+    OUTCOME_OPP_UE,
+    OUTCOME_ME_WINNER,
+    OUTCOME_PARTNER_WINNER,
+    OUTCOME_OPP_WINNER,
+    OUTCOME_ME_UE,
+    OUTCOME_PARTNER_UE
+  };
+  assert(!ui_format_mapping_crosses_polarity(same_polarity));
+  assert(strcmp(ui_format_won_column_header(same_polarity), "+ WON (UP)") == 0);
+  assert(strcmp(ui_format_lost_column_header(same_polarity), "- LOST (DN)") == 0);
+
+  /* Single cross-polarity swap drops (UP)/(DN) subtitles */
+  PointOutcome swapped_one[GESTURE_COUNT] = {
+    OUTCOME_ME_UE,           /* Lost outcome on UP */
+    OUTCOME_PARTNER_WINNER,
+    OUTCOME_OPP_UE,
+    OUTCOME_ME_WINNER,       /* Won outcome on DOWN */
+    OUTCOME_PARTNER_UE,
+    OUTCOME_OPP_WINNER
+  };
+  assert(ui_format_mapping_crosses_polarity(swapped_one));
+  assert(strcmp(ui_format_won_column_header(swapped_one), "+ WON") == 0);
+  assert(strcmp(ui_format_lost_column_header(swapped_one), "- LOST") == 0);
+
+  /* Full polarity inversion drops (UP)/(DN) subtitles */
+  PointOutcome inverted[GESTURE_COUNT] = {
+    OUTCOME_ME_UE,
+    OUTCOME_PARTNER_UE,
+    OUTCOME_OPP_WINNER,
+    OUTCOME_ME_WINNER,
+    OUTCOME_PARTNER_WINNER,
+    OUTCOME_OPP_UE
+  };
+  assert(ui_format_mapping_crosses_polarity(inverted));
+  assert(strcmp(ui_format_won_column_header(inverted), "+ WON") == 0);
+  assert(strcmp(ui_format_lost_column_header(inverted), "- LOST") == 0);
+
+  printf("PASS test_column_headers_and_polarity\n");
+}
+
 int main(void) {
   test_deuce_badges_and_labels();
   test_score_line_formatting();
   test_set_scores_and_net_diff();
-  printf("\nC ui_format tests: 3 passed, 0 failed\n");
+  test_column_headers_and_polarity();
+  printf("\nC ui_format tests: 4 passed, 0 failed\n");
   return 0;
 }

@@ -330,11 +330,40 @@ static void pebble_outbox_failed(DictionaryIterator *iterator, AppMessageResult 
                                  void *context) {
   (void)iterator;
   (void)context;
-  if (s_pbl_sync.mgr) {
+  if (s_pbl_sync.mgr && s_pbl_sync.mgr->state == SYNC_IN_FLIGHT) {
     APP_LOG(APP_LOG_LEVEL_WARNING, "sync: outbox_failed reason=%d id=%u",
             (int)reason, (unsigned)s_pbl_sync.mgr->in_flight_match_id);
     sync_on_outbox_failed(s_pbl_sync.mgr);
+  } else {
+    APP_LOG(APP_LOG_LEVEL_INFO, "sync: ping outbox_failed reason=%d", (int)reason);
   }
+}
+
+bool sync_pebble_send_watch_ready(void) {
+  if (!s_pbl_sync.initialized || !s_pbl_sync.mgr) {
+    return false;
+  }
+  if (s_pbl_sync.mgr->state == SYNC_IN_FLIGHT) {
+    return false;
+  }
+  if (!connection_service_peek_pebble_app_connection()) {
+    return false;
+  }
+  DictionaryIterator *iter = NULL;
+  AppMessageResult begin_res = app_message_outbox_begin(&iter);
+  if (begin_res != APP_MSG_OK || !iter) {
+    return false;
+  }
+  if (dict_write_uint8(iter, MESSAGE_KEY_WATCH_READY, 1) != DICT_OK) {
+    return false;
+  }
+  dict_write_end(iter);
+  AppMessageResult send_res = app_message_outbox_send();
+  if (send_res != APP_MSG_OK) {
+    return false;
+  }
+  APP_LOG(APP_LOG_LEVEL_INFO, "sync: sent watch_ready ping");
+  return true;
 }
 
 static void pebble_connection_handler(bool connected) {
@@ -343,6 +372,9 @@ static void pebble_connection_handler(bool connected) {
           s_pbl_sync.mgr ? (unsigned)sync_pending_count(s_pbl_sync.mgr) : 0U);
   if (s_pbl_sync.mgr) {
     sync_on_connection_changed(s_pbl_sync.mgr, connected);
+    if (connected && s_pbl_sync.mgr->state == SYNC_IDLE) {
+      sync_pebble_send_watch_ready();
+    }
   }
 }
 

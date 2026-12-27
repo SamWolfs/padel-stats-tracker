@@ -162,6 +162,12 @@ void ui_settings_push(const AppContext *ctx) {
   window_stack_push(s_window, true);
 }
 
+void ui_settings_notify_updated(void) {
+  if (s_menu_layer) {
+    menu_layer_reload_data(s_menu_layer);
+  }
+}
+
 void ui_settings_pop_if_open(void) {
   if (s_window && window_stack_contains_window(s_window)) {
     window_stack_remove(s_window, true);
