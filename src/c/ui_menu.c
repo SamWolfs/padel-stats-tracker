@@ -21,9 +21,10 @@ static Window *s_window = NULL;
 static MenuLayer *s_menu_layer = NULL;
 static const AppContext *s_ctx = NULL;
 
-/* Lightweight Sync Status screen (hook ready for #4/#5 sync queue integration) */
+/* Sync Status screen (pending count 0..10 + manual Sync Now hook for #5) */
 static Window *s_sync_window = NULL;
 static Layer *s_sync_canvas = NULL;
+static char s_sync_feedback[32] = "";
 
 static void sync_canvas_update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
@@ -48,16 +49,37 @@ static void sync_canvas_update_proc(Layer *layer, GContext *ctx) {
   char pending_buf[32];
   snprintf(pending_buf, sizeof(pending_buf), "Pending: %u / %u",
            (unsigned)pending, (unsigned)MAX_SYNC_QUEUE);
-  graphics_context_set_text_color(ctx, pending > 0 ? GColorYellow : GColorMintGreen);
+  GColor pending_color = GColorMintGreen;
+  if (pending >= MAX_SYNC_QUEUE) {
+    pending_color = GColorSunsetOrange;
+  } else if (pending > 0) {
+    pending_color = GColorYellow;
+  }
+  graphics_context_set_text_color(ctx, pending_color);
   graphics_draw_text(ctx, pending_buf, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(8, 52, w - 16, 30),
+                     GRect(8, 44, w - 16, 30),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+  if (pending >= MAX_SYNC_QUEUE) {
+    graphics_context_set_text_color(ctx, GColorSunsetOrange);
+    graphics_draw_text(ctx, "Queue full - sync phone",
+                       fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(6, 76, w - 12, 20),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
 
   graphics_context_set_text_color(ctx, connected ? GColorMintGreen : GColorLightGray);
   graphics_draw_text(ctx, connected ? "Phone: Connected" : "Phone: Disconnected",
                      fonts_get_system_font(FONT_KEY_GOTHIC_18),
-                     GRect(8, 92, w - 16, 26),
+                     GRect(8, 100, w - 16, 26),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+  if (s_sync_feedback[0] != '\0') {
+    graphics_context_set_text_color(ctx, GColorCyan);
+    graphics_draw_text(ctx, s_sync_feedback, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(8, 130, w - 16, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
 
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, "SEL: Sync Now", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
@@ -72,8 +94,19 @@ static void sync_canvas_update_proc(Layer *layer, GContext *ctx) {
 static void sync_select_handler(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
+  uint8_t pending = (s_ctx && s_ctx->get_pending_sync_count)
+                        ? s_ctx->get_pending_sync_count()
+                        : 0;
+  bool connected = connection_service_peek_pebble_app_connection();
   if (s_ctx && s_ctx->on_sync_now) {
     s_ctx->on_sync_now();
+  }
+  if (pending == 0) {
+    snprintf(s_sync_feedback, sizeof(s_sync_feedback), "All matches synced");
+  } else if (!connected) {
+    snprintf(s_sync_feedback, sizeof(s_sync_feedback), "Phone disconnected");
+  } else {
+    snprintf(s_sync_feedback, sizeof(s_sync_feedback), "Sync requested");
   }
   if (s_sync_canvas) {
     layer_mark_dirty(s_sync_canvas);
@@ -86,6 +119,7 @@ static void sync_click_config(void *context) {
 }
 
 static void sync_window_load(Window *window) {
+  s_sync_feedback[0] = '\0';
   Layer *root = window_get_root_layer(window);
   s_sync_canvas = layer_create(layer_get_bounds(root));
   layer_set_update_proc(s_sync_canvas, sync_canvas_update_proc);
@@ -160,11 +194,17 @@ static void draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_ind
                (int)scoring_net_diff_team(s_ctx->match_state));
       menu_cell_basic_draw(ctx, cell_layer, "Match Summary", subtitle, NULL);
       break;
-    case MENU_ROW_FINISH_SAVE:
-      menu_cell_basic_draw(ctx, cell_layer, "Finish & Save Match",
-                           log->history_len == 0 ? "No points yet" : "Save & start new",
-                           NULL);
+    case MENU_ROW_FINISH_SAVE: {
+      uint8_t pending = s_ctx->get_pending_sync_count ? s_ctx->get_pending_sync_count() : 0;
+      const char *sub = "Save & start new";
+      if (log->history_len == 0) {
+        sub = "No points yet";
+      } else if (pending >= MAX_SYNC_QUEUE) {
+        sub = "Queue full (10/10)";
+      }
+      menu_cell_basic_draw(ctx, cell_layer, "Finish & Save Match", sub, NULL);
       break;
+    }
     case MENU_ROW_DISCARD_RESET:
       menu_cell_basic_draw(ctx, cell_layer, "Discard & Reset",
                            "Clear without saving", NULL);
@@ -178,7 +218,12 @@ static void draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_ind
       break;
     case MENU_ROW_SYNC_STATUS: {
       uint8_t pending = s_ctx->get_pending_sync_count ? s_ctx->get_pending_sync_count() : 0;
-      snprintf(subtitle, sizeof(subtitle), "%u pending", (unsigned)pending);
+      if (pending >= MAX_SYNC_QUEUE) {
+        snprintf(subtitle, sizeof(subtitle), "%u / %u (FULL)",
+                 (unsigned)pending, (unsigned)MAX_SYNC_QUEUE);
+      } else {
+        snprintf(subtitle, sizeof(subtitle), "%u pending", (unsigned)pending);
+      }
       menu_cell_basic_draw(ctx, cell_layer, "Sync Status", subtitle, NULL);
       break;
     }
@@ -200,7 +245,9 @@ static void select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void *
       ui_summary_push(s_ctx, s_ctx->match_state->is_complete);
       break;
     case MENU_ROW_FINISH_SAVE:
-      if (s_ctx->match_log->history_len > 0 && s_ctx->on_finish_and_save) {
+      if (s_ctx->match_log->history_len == 0) {
+        APP_LOG(APP_LOG_LEVEL_INFO, "menu: finish_and_save blocked (history_len=0)");
+      } else if (s_ctx->on_finish_and_save) {
         s_ctx->on_finish_and_save();
       }
       break;
@@ -270,6 +317,9 @@ void ui_menu_push(const AppContext *ctx) {
 }
 
 void ui_menu_pop_if_open(void) {
+  if (s_sync_window && window_stack_contains_window(s_sync_window)) {
+    window_stack_remove(s_sync_window, true);
+  }
   if (s_window && window_stack_contains_window(s_window)) {
     window_stack_remove(s_window, true);
   }

@@ -221,7 +221,6 @@ static void down_click_handler(ClickRecognizerRef recognizer, void *context) {
   if (s_complete_mode || s_ctx->match_state->is_complete) {
     APP_LOG(APP_LOG_LEVEL_INFO, "summary: DOWN save and new match");
     const AppContext *ctx = s_ctx;
-    ui_summary_pop_if_open();
     if (ctx->on_save_and_new_match) {
       ctx->on_save_and_new_match();
     }

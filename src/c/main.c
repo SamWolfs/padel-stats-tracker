@@ -6,6 +6,8 @@
 #include "haptics.h"
 #include "input_guard.h"
 #include "scoring.h"
+#include "storage.h"
+#include "ui_confirm.h"
 #include "ui_format.h"
 #include "ui_menu.h"
 #include "ui_summary.h"
@@ -18,24 +20,12 @@
 static Window *s_main_window;
 static Layer *s_canvas_layer;
 
+static StorageStore s_storage;
 static ActiveMatchLog s_match_log;
 static DerivedMatchState s_match_state;
 static InputGuard s_input_guard;
-static uint32_t s_match_counter = 1;
-
-static WatchSettings s_settings = {
-  .default_format = FORMAT_BEST_OF_3,
-  .default_deuce_rule = DEUCE_GOLDEN_POINT,
-  .haptics_enabled = true,
-  .button_map = {
-    OUTCOME_ME_WINNER,
-    OUTCOME_PARTNER_WINNER,
-    OUTCOME_OPP_UE,
-    OUTCOME_ME_UE,
-    OUTCOME_PARTNER_UE,
-    OUTCOME_OPP_WINNER
-  }
-};
+static WatchSettings s_settings;
+static const char *s_pending_archive_footer = "Match Saved";
 
 static PointOutcome s_highlighted_outcome = OUTCOME_COUNT;
 static AppTimer *s_highlight_timer = NULL;
@@ -107,6 +97,14 @@ static void back_hint_timer_callback(void *context) {
   request_redraw();
 }
 
+static void persist_active_match(void) {
+  StorageResult res = storage_save_active_match(&s_storage, &s_match_log);
+  if (res != STORAGE_OK) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "persist_active_match failed err=%d len=%u",
+            (int)res, (unsigned)s_match_log.history_len);
+  }
+}
+
 static void start_fresh_match(const char *footer_text) {
   cancel_highlight_timer();
   cancel_cooldown_timer();
@@ -116,20 +114,25 @@ static void start_fresh_match(const char *footer_text) {
   s_show_back_hint = false;
   s_show_cap_warning = false;
 
-  s_match_counter++;
-  scoring_log_init(&s_match_log, s_match_counter, (uint32_t)time(NULL),
+  uint32_t now = (uint32_t)time(NULL);
+  uint32_t new_id = storage_next_match_id(&s_storage, now);
+  scoring_log_init(&s_match_log, new_id, now,
                    s_settings.default_format, s_settings.default_deuce_rule);
   scoring_replay(&s_match_log, &s_match_state);
+  persist_active_match();
   snprintf(s_last_action, sizeof(s_last_action), "%s", footer_text);
 
+  ui_confirm_queue_full_pop_if_open();
+  ui_confirm_discard_pop_if_open();
   ui_summary_pop_if_open();
   ui_menu_pop_if_open();
   request_redraw();
 
-  APP_LOG(APP_LOG_LEVEL_INFO, "match reset id=%u fmt=%d deuce=%d",
+  APP_LOG(APP_LOG_LEVEL_INFO, "match reset id=%u fmt=%d deuce=%d pending=%u",
           (unsigned)s_match_log.match_id,
           (int)s_match_log.format,
-          (int)s_match_log.deuce_rule);
+          (int)s_match_log.deuce_rule,
+          (unsigned)storage_queue_count(&s_storage));
 }
 
 static void perform_undo(void) {
@@ -137,6 +140,8 @@ static void perform_undo(void) {
     /* Silent no-op at zero points */
     return;
   }
+
+  persist_active_match();
 
   cancel_cooldown_timer();
   input_guard_clear_point_cooldown(&s_input_guard);
@@ -167,29 +172,58 @@ static void perform_undo(void) {
 }
 
 static uint8_t get_pending_sync_count(void) {
-  /* Hook for flash sync queue (#4) */
-  return 0;
+  return storage_queue_count(&s_storage);
 }
 
 static void on_undo_match_point(void) {
   perform_undo();
 }
 
-static void on_save_and_new_match(void) {
-  MatchStatus status = scoring_get_match_status(&s_match_log, &s_match_state);
-  APP_LOG(APP_LOG_LEVEL_INFO, "save_and_new_match id=%u status=%d len=%u",
-          (unsigned)s_match_log.match_id, (int)status, (unsigned)s_match_log.history_len);
-  start_fresh_match("New Match");
+static void archive_current_match(bool drop_oldest, const char *footer_text);
+
+static void on_confirm_drop_oldest_and_save(void) {
+  archive_current_match(true, s_pending_archive_footer);
 }
 
-static void on_finish_and_save(void) {
+static void archive_current_match(bool drop_oldest, const char *footer_text) {
   if (s_match_log.history_len == 0) {
     return;
   }
   MatchStatus status = scoring_get_match_status(&s_match_log, &s_match_state);
-  APP_LOG(APP_LOG_LEVEL_INFO, "finish_and_save id=%u status=%d len=%u",
-          (unsigned)s_match_log.match_id, (int)status, (unsigned)s_match_log.history_len);
-  start_fresh_match("Match Saved");
+  uint32_t end_ts = (uint32_t)time(NULL);
+  StorageResult res = storage_queue_enqueue(&s_storage, &s_match_log,
+                                            status, end_ts, drop_oldest);
+  if (res == STORAGE_ERR_QUEUE_FULL) {
+    APP_LOG(APP_LOG_LEVEL_WARNING, "archive blocked: queue full (%u/%u)",
+            (unsigned)storage_queue_count(&s_storage), (unsigned)MAX_SYNC_QUEUE);
+    haptics_play_warning(s_settings.haptics_enabled);
+    s_pending_archive_footer = footer_text;
+    ui_confirm_queue_full_push(&s_app_ctx, on_confirm_drop_oldest_and_save);
+    return;
+  }
+  if (res != STORAGE_OK) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "archive failed err=%d id=%u",
+            (int)res, (unsigned)s_match_log.match_id);
+    haptics_play_warning(s_settings.haptics_enabled);
+    return;
+  }
+
+  APP_LOG(APP_LOG_LEVEL_INFO,
+          "archived id=%u status=%d len=%u pending=%u drop=%d",
+          (unsigned)s_match_log.match_id,
+          (int)status,
+          (unsigned)s_match_log.history_len,
+          (unsigned)storage_queue_count(&s_storage),
+          (int)drop_oldest);
+  start_fresh_match(footer_text);
+}
+
+static void on_save_and_new_match(void) {
+  archive_current_match(false, "New Match");
+}
+
+static void on_finish_and_save(void) {
+  archive_current_match(false, "Match Saved");
 }
 
 static void on_discard_and_reset(void) {
@@ -202,12 +236,20 @@ static void on_settings_changed(void) {
   bool applied = scoring_apply_rule_defaults(&s_match_log, &s_match_state,
                                              s_settings.default_format,
                                              s_settings.default_deuce_rule);
-  APP_LOG(APP_LOG_LEVEL_INFO, "settings_changed applied_now=%d", (int)applied);
+  StorageResult res = storage_save_settings(&s_storage, &s_settings);
+  if (res != STORAGE_OK) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "storage_save_settings failed err=%d", (int)res);
+  }
+  if (applied) {
+    persist_active_match();
+  }
+  APP_LOG(APP_LOG_LEVEL_INFO, "settings_changed applied_now=%d saved=%d",
+          (int)applied, (int)(res == STORAGE_OK));
   request_redraw();
 }
 
 static void on_sync_now(void) {
-  /* Hook for AppMessage sync trigger (#4/#5) */
+  /* Hook for AppMessage sync trigger (#5) */
   APP_LOG(APP_LOG_LEVEL_INFO, "sync_now requested pending=%u",
           (unsigned)get_pending_sync_count());
 }
@@ -239,6 +281,8 @@ static void handle_point_gesture(ButtonGesture gesture) {
   if (!scoring_record_point(&s_match_log, &s_match_state, outcome, &milestone)) {
     return;
   }
+
+  persist_active_match();
 
   input_guard_start_point_cooldown(&s_input_guard);
   cancel_cooldown_timer();
@@ -574,10 +618,57 @@ static void main_window_unload(Window *window) {
 }
 
 static void init(void) {
-  scoring_log_init(&s_match_log, s_match_counter, (uint32_t)time(NULL),
-                   s_settings.default_format, s_settings.default_deuce_rule);
-  scoring_replay(&s_match_log, &s_match_state);
+  storage_init(&s_storage, storage_pebble_backend());
+  bool restored_settings = storage_load_settings(&s_storage, &s_settings);
+  bool restored_active = storage_load_active_match(&s_storage, &s_match_log);
+
+  if (restored_active) {
+    scoring_replay(&s_match_log, &s_match_state);
+    if (s_match_log.history_len == 0) {
+      if (scoring_apply_rule_defaults(&s_match_log, &s_match_state,
+                                      s_settings.default_format,
+                                      s_settings.default_deuce_rule)) {
+        persist_active_match();
+      }
+      snprintf(s_last_action, sizeof(s_last_action), "Ready");
+    } else if (scoring_is_at_capacity(&s_match_log) && !s_match_state.is_complete) {
+      s_show_cap_warning = true;
+      snprintf(s_last_action, sizeof(s_last_action), "512-pt cap!");
+    } else if (s_match_state.is_complete) {
+      if (s_match_log.format == FORMAT_OPEN_ENDED) {
+        snprintf(s_last_action, sizeof(s_last_action), "5 Sets Done");
+      } else {
+        snprintf(s_last_action, sizeof(s_last_action), "%s",
+                 s_match_state.our_team_won ? "Match Won!" : "Match Lost");
+      }
+    } else {
+      snprintf(s_last_action, sizeof(s_last_action), "Restored");
+    }
+  } else {
+    uint32_t now = (uint32_t)time(NULL);
+    uint32_t id = storage_next_match_id(&s_storage, now);
+    scoring_log_init(&s_match_log, id, now,
+                     s_settings.default_format, s_settings.default_deuce_rule);
+    scoring_replay(&s_match_log, &s_match_state);
+    persist_active_match();
+    snprintf(s_last_action, sizeof(s_last_action), "Ready");
+  }
+
   input_guard_init(&s_input_guard);
+
+  APP_LOG(APP_LOG_LEVEL_INFO,
+          "init active=%d cfg=%d id=%u len=%u pending=%u",
+          (int)restored_active,
+          (int)restored_settings,
+          (unsigned)s_match_log.match_id,
+          (unsigned)s_match_log.history_len,
+          (unsigned)storage_queue_count(&s_storage));
+  APP_LOG(APP_LOG_LEVEL_INFO,
+          "init_cfg fmt=%d deuce=%d haptics=%d persist_max=%u",
+          (int)s_match_log.format,
+          (int)s_match_log.deuce_rule,
+          (int)s_settings.haptics_enabled,
+          (unsigned)persist_get_max_size());
 
   s_app_ctx = (AppContext) {
     .match_log = &s_match_log,
@@ -601,6 +692,10 @@ static void init(void) {
     .unload = main_window_unload
   });
   window_stack_push(s_main_window, true);
+
+  if (restored_active && s_match_state.is_complete) {
+    ui_summary_push(&s_app_ctx, true);
+  }
 }
 
 static void deinit(void) {
