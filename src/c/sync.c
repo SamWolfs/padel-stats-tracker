@@ -4,6 +4,7 @@
 
 #ifdef PBL_SDK_3
 #include <pebble.h>
+#include "watch_settings.h"
 #endif
 
 static void notify_state_changed(SyncManager *mgr) {
@@ -46,10 +47,6 @@ uint8_t sync_pending_count(const SyncManager *mgr) {
 
 bool sync_is_in_flight(const SyncManager *mgr) {
   return mgr ? (mgr->state == SYNC_IN_FLIGHT) : false;
-}
-
-SyncResult sync_last_result(const SyncManager *mgr) {
-  return mgr ? mgr->last_result : SYNC_RESULT_NONE;
 }
 
 bool sync_flush(SyncManager *mgr) {
@@ -185,13 +182,53 @@ typedef struct {
   SyncManager *mgr;
   SyncStateChangedCallback on_changed;
   void *cb_ctx;
-  SyncInboxCallback inbox_cb;
-  void *inbox_ctx;
+  SyncSettingsCallback settings_cb;
+  void *settings_ctx;
   AppTimer *ack_timer;
   bool initialized;
 } PebbleSyncContext;
 
 static PebbleSyncContext s_pbl_sync;
+
+static bool read_tuple_int32(const Tuple *t, int32_t *out) {
+  if (!t || !out) {
+    return false;
+  }
+  if (t->type == TUPLE_INT) {
+    if (t->length == 1) {
+      *out = (int32_t)t->value->int8;
+      return true;
+    }
+    if (t->length == 2) {
+      *out = (int32_t)t->value->int16;
+      return true;
+    }
+    if (t->length == 4) {
+      *out = t->value->int32;
+      return true;
+    }
+    return false;
+  }
+  if (t->type == TUPLE_UINT) {
+    if (t->length == 1) {
+      *out = (int32_t)t->value->uint8;
+      return true;
+    }
+    if (t->length == 2) {
+      *out = (int32_t)t->value->uint16;
+      return true;
+    }
+    if (t->length == 4) {
+      if (t->value->uint32 > 0x7FFFFFFFU) {
+        return false;
+      }
+      *out = (int32_t)t->value->uint32;
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
 
 static bool pebble_is_connected(void *ctx) {
   (void)ctx;
@@ -289,14 +326,12 @@ static void pebble_inbox_received(DictionaryIterator *iterator, void *context) {
   }
 
   Tuple *ack_tuple = dict_find(iterator, MESSAGE_KEY_ACK_MATCH_ID);
-  if (ack_tuple && (ack_tuple->type == TUPLE_INT || ack_tuple->type == TUPLE_UINT)) {
-    int32_t ack_val = ack_tuple->value->int32;
-    if (ack_val > 0) {
-      bool removed = sync_on_ack_received(s_pbl_sync.mgr, (uint32_t)ack_val);
-      APP_LOG(APP_LOG_LEVEL_INFO, "sync: ack_rx id=%ld removed=%d pending=%u",
-              (long)ack_val, (int)removed,
-              (unsigned)sync_pending_count(s_pbl_sync.mgr));
-    }
+  int32_t ack_val = 0;
+  if (read_tuple_int32(ack_tuple, &ack_val) && ack_val > 0) {
+    bool removed = sync_on_ack_received(s_pbl_sync.mgr, (uint32_t)ack_val);
+    APP_LOG(APP_LOG_LEVEL_INFO, "sync: ack_rx id=%ld removed=%d pending=%u",
+            (long)ack_val, (int)removed,
+            (unsigned)sync_pending_count(s_pbl_sync.mgr));
   }
 
   Tuple *ready_tuple = dict_find(iterator, MESSAGE_KEY_PKJS_READY);
@@ -306,8 +341,28 @@ static void pebble_inbox_received(DictionaryIterator *iterator, void *context) {
     sync_on_pkjs_ready(s_pbl_sync.mgr);
   }
 
-  if (s_pbl_sync.inbox_cb) {
-    s_pbl_sync.inbox_cb(iterator, s_pbl_sync.inbox_ctx);
+  Tuple *t_fmt = dict_find(iterator, MESSAGE_KEY_CFG_FORMAT);
+  Tuple *t_deuce = dict_find(iterator, MESSAGE_KEY_CFG_DEUCE);
+  Tuple *t_hap = dict_find(iterator, MESSAGE_KEY_CFG_HAPTICS);
+  Tuple *t_map = dict_find(iterator, MESSAGE_KEY_CFG_BUTTON_MAP);
+  if (t_fmt || t_deuce || t_hap || t_map) {
+    int32_t fmt = -1;
+    int32_t deuce = -1;
+    int32_t hap = -1;
+    WatchSettings incoming;
+    bool valid = read_tuple_int32(t_fmt, &fmt) &&
+                 read_tuple_int32(t_deuce, &deuce) &&
+                 read_tuple_int32(t_hap, &hap) &&
+                 t_map && t_map->type == TUPLE_BYTE_ARRAY &&
+                 watch_settings_decode_and_validate(fmt, deuce, hap,
+                                                    t_map->value->data,
+                                                    (size_t)t_map->length,
+                                                    &incoming);
+    if (!valid) {
+      APP_LOG(APP_LOG_LEVEL_WARNING, "sync: settings_rx rejected invalid payload");
+    } else if (s_pbl_sync.settings_cb) {
+      s_pbl_sync.settings_cb(&incoming, s_pbl_sync.settings_ctx);
+    }
   }
 }
 
@@ -406,9 +461,9 @@ void sync_pebble_init(SyncManager *mgr, StorageStore *store,
   });
 }
 
-void sync_pebble_set_inbox_callback(SyncInboxCallback cb, void *ctx) {
-  s_pbl_sync.inbox_cb = cb;
-  s_pbl_sync.inbox_ctx = ctx;
+void sync_pebble_set_settings_callback(SyncSettingsCallback cb, void *ctx) {
+  s_pbl_sync.settings_cb = cb;
+  s_pbl_sync.settings_ctx = ctx;
 }
 
 void sync_pebble_deinit(void) {

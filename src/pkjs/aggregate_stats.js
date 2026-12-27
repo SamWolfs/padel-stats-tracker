@@ -31,15 +31,6 @@ function collectPartners(records) {
   return partners;
 }
 
-function replayRecordState(rec) {
-  var unpacked = scoring.unpackHistory(rec.packed_history, rec.history_len);
-  return scoring.replay({
-    format: rec.format,
-    deuce_rule: rec.deuce_rule,
-    history: unpacked
-  });
-}
-
 function computeAggregateStats(records, options) {
   var list = Array.isArray(records) ? records : [];
   var opts = options && typeof options === 'object' ? options : {};
@@ -73,7 +64,7 @@ function computeAggregateStats(records, options) {
       continue;
     }
 
-    var state = replayRecordState(rec);
+    var state = scoring.replayRecord(rec);
     totalMatches += 1;
 
     if (rec.status === scoring.MatchStatus.COMPLETED) {

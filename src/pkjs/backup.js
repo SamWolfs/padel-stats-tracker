@@ -3,13 +3,10 @@
  * CSV export for archived Match Records (ES2015 CommonJS for Webpack 1 / Acorn 3).
  */
 var scoring = require('./scoring');
+var isIntegerInRange = require('./validation').isIntegerInRange;
 
 var BACKUP_APP_ID = 'padel-stats';
 var BACKUP_SCHEMA_VERSION = 1;
-
-function isIntegerInRange(v, min, max) {
-  return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= min && v <= max;
-}
 
 function serializeBackupJson(records, options) {
   var list = Array.isArray(records) ? records : [];
@@ -365,12 +362,7 @@ function serializeMatchesCsv(records) {
     if (!rec) {
       continue;
     }
-    var unpacked = scoring.unpackHistory(rec.packed_history, rec.history_len);
-    var detailed = scoring.replayDetailed({
-      format: rec.format,
-      deuce_rule: rec.deuce_rule,
-      history: unpacked
-    });
+    var detailed = scoring.replayRecordDetailed(rec);
     var stats = detailed.state.stats;
     var ts = rec.end_timestamp || rec.start_timestamp || 0;
     var resultLabel = '';

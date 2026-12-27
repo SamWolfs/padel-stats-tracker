@@ -4,6 +4,29 @@
 #include <stdio.h>
 
 #include "ui_format.h"
+#include "ui_menu.h"
+
+typedef struct {
+  int16_t label_w;
+  int16_t w_x;
+  int16_t w_w;
+  int16_t ue_x;
+  int16_t ue_w;
+  int16_t net_x;
+  int16_t net_w;
+} SummaryCols;
+
+static SummaryCols compute_summary_cols(int16_t w) {
+  SummaryCols cols;
+  cols.label_w = (w * 39) / 100;
+  cols.w_x = cols.label_w;
+  cols.w_w = (w * 19) / 100;
+  cols.ue_x = cols.w_x + cols.w_w;
+  cols.ue_w = (w * 19) / 100;
+  cols.net_x = cols.ue_x + cols.ue_w;
+  cols.net_w = w - cols.net_x - 4;
+  return cols;
+}
 
 static Window *s_window = NULL;
 static Layer *s_canvas_layer = NULL;
@@ -11,7 +34,8 @@ static const AppContext *s_ctx = NULL;
 static bool s_complete_mode = false;
 
 static void draw_stat_row(GContext *ctx, int16_t y, int16_t w, int16_t row_h,
-                          const char *label, uint16_t winners, uint16_t ues,
+                          const SummaryCols *cols, const char *label,
+                          uint16_t winners, uint16_t ues,
                           bool show_net, int16_t net_diff, bool highlight_row) {
   GFont font = fonts_get_system_font(highlight_row ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_18);
   GFont num_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
@@ -20,14 +44,6 @@ static void draw_stat_row(GContext *ctx, int16_t y, int16_t w, int16_t row_h,
     graphics_context_set_fill_color(ctx, GColorOxfordBlue);
     graphics_fill_rect(ctx, GRect(2, y, w - 4, row_h), 3, GCornersAll);
   }
-
-  int16_t col_label_w = (w * 39) / 100;
-  int16_t col_w_x = col_label_w;
-  int16_t col_w_w = (w * 19) / 100;
-  int16_t col_ue_x = col_w_x + col_w_w;
-  int16_t col_ue_w = (w * 19) / 100;
-  int16_t col_net_x = col_ue_x + col_ue_w;
-  int16_t col_net_w = w - col_net_x - 4;
 
   char w_buf[8];
   char ue_buf[8];
@@ -41,15 +57,15 @@ static void draw_stat_row(GContext *ctx, int16_t y, int16_t w, int16_t row_h,
   }
 
   graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, label, font, GRect(6, y, col_label_w - 6, row_h),
+  graphics_draw_text(ctx, label, font, GRect(6, y, cols->label_w - 6, row_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   graphics_context_set_text_color(ctx, GColorMintGreen);
-  graphics_draw_text(ctx, w_buf, num_font, GRect(col_w_x, y, col_w_w, row_h),
+  graphics_draw_text(ctx, w_buf, num_font, GRect(cols->w_x, y, cols->w_w, row_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
   graphics_context_set_text_color(ctx, GColorSunsetOrange);
-  graphics_draw_text(ctx, ue_buf, num_font, GRect(col_ue_x, y, col_ue_w, row_h),
+  graphics_draw_text(ctx, ue_buf, num_font, GRect(cols->ue_x, y, cols->ue_w, row_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
   GColor net_color = GColorLightGray;
@@ -63,7 +79,7 @@ static void draw_stat_row(GContext *ctx, int16_t y, int16_t w, int16_t row_h,
     }
   }
   graphics_context_set_text_color(ctx, net_color);
-  graphics_draw_text(ctx, net_buf, num_font, GRect(col_net_x, y, col_net_w, row_h),
+  graphics_draw_text(ctx, net_buf, num_font, GRect(cols->net_x, y, cols->net_w, row_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 }
 
@@ -133,44 +149,38 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
 
   /* Table headers */
   int16_t th_y = div_y + 2;
-  int16_t col_label_w = (w * 39) / 100;
-  int16_t col_w_x = col_label_w;
-  int16_t col_w_w = (w * 19) / 100;
-  int16_t col_ue_x = col_w_x + col_w_w;
-  int16_t col_ue_w = (w * 19) / 100;
-  int16_t col_net_x = col_ue_x + col_ue_w;
-  int16_t col_net_w = w - col_net_x - 4;
+  SummaryCols cols = compute_summary_cols(w);
 
   GFont small_bold = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   graphics_context_set_text_color(ctx, GColorLightGray);
-  graphics_draw_text(ctx, "Player", small_bold, GRect(6, th_y, col_label_w - 6, 16),
+  graphics_draw_text(ctx, "Player", small_bold, GRect(6, th_y, cols.label_w - 6, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, "W", small_bold, GRect(col_w_x, th_y, col_w_w, 16),
+  graphics_draw_text(ctx, "W", small_bold, GRect(cols.w_x, th_y, cols.w_w, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-  graphics_draw_text(ctx, "UE", small_bold, GRect(col_ue_x, th_y, col_ue_w, 16),
+  graphics_draw_text(ctx, "UE", small_bold, GRect(cols.ue_x, th_y, cols.ue_w, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-  graphics_draw_text(ctx, "Net", small_bold, GRect(col_net_x, th_y, col_net_w, 16),
+  graphics_draw_text(ctx, "Net", small_bold, GRect(cols.net_x, th_y, cols.net_w, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
   /* Stat rows */
   int16_t row_y = th_y + 18;
   int16_t row_h = 24;
 
-  draw_stat_row(ctx, row_y, w, row_h, "Me",
+  draw_stat_row(ctx, row_y, w, row_h, &cols, "Me",
                 st->stats[OUTCOME_ME_WINNER], st->stats[OUTCOME_ME_UE],
                 true, scoring_net_diff_me(st), false);
 
-  draw_stat_row(ctx, row_y + row_h, w, row_h, "Partner",
+  draw_stat_row(ctx, row_y + row_h, w, row_h, &cols, "Partner",
                 st->stats[OUTCOME_PARTNER_WINNER], st->stats[OUTCOME_PARTNER_UE],
                 true, scoring_net_diff_partner(st), false);
 
-  draw_stat_row(ctx, row_y + row_h * 2, w, row_h, "Opponents",
+  draw_stat_row(ctx, row_y + row_h * 2, w, row_h, &cols, "Opponents",
                 st->stats[OUTCOME_OPP_WINNER], st->stats[OUTCOME_OPP_UE],
                 false, 0, false);
 
   uint16_t team_w = (uint16_t)(st->stats[OUTCOME_ME_WINNER] + st->stats[OUTCOME_PARTNER_WINNER]);
   uint16_t team_ue = (uint16_t)(st->stats[OUTCOME_ME_UE] + st->stats[OUTCOME_PARTNER_UE]);
-  draw_stat_row(ctx, row_y + row_h * 3 + 4, w, row_h + 2, "Our Team",
+  draw_stat_row(ctx, row_y + row_h * 3 + 4, w, row_h + 2, &cols, "Our Team",
                 team_w, team_ue, true, scoring_net_diff_team(st), true);
 
   /* Footer action bar */
@@ -206,6 +216,7 @@ static void select_click_handler(ClickRecognizerRef recognizer, void *context) {
     APP_LOG(APP_LOG_LEVEL_INFO, "summary: SELECT undo match point");
     const AppContext *ctx = s_ctx;
     ui_summary_pop_if_open();
+    ui_menu_pop_if_open();
     if (ctx->on_undo_match_point) {
       ctx->on_undo_match_point();
     }

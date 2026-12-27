@@ -3,6 +3,7 @@
  * Tracks pending watch push so settings saved while disconnected sync automatically on connect.
  */
 var scoring = require('./scoring');
+var isIntegerInRange = require('./validation').isIntegerInRange;
 
 var STORAGE_KEY = 'padel_stats_settings_v1';
 var SCHEMA_VERSION = 1;
@@ -25,10 +26,6 @@ var OUTCOME_NAMES = [
   'Partner Unforced Error',
   'Opponents Winner'
 ];
-
-function isIntegerInRange(v, min, max) {
-  return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= min && v <= max;
-}
 
 function getDefaultSettings() {
   return {

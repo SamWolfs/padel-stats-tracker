@@ -210,13 +210,13 @@ test('configmessage serves chronological Match History and detailed Match Detail
   // Chronological newest-first
   assert.equal(historyReply.matches[0].match_id, 200);
   assert.equal(historyReply.matches[0].status, scoring.MatchStatus.OPEN_ENDED);
-  assert.deepEqual(historyReply.matches[0].sets, [{ my_games: 1, opp_games: 0, is_super_tiebreak: false }]);
+  assert.deepEqual(historyReply.matches[0].sets, [{ my_games: 1, opp_games: 0, is_tiebreak: false, is_super_tiebreak: false }]);
   assert.equal(historyReply.matches[1].match_id, 100);
   assert.equal(historyReply.matches[1].status, scoring.MatchStatus.COMPLETED);
   assert.equal(historyReply.matches[1].our_team_won, true);
   assert.deepEqual(historyReply.matches[1].sets, [
-    { my_games: 6, opp_games: 0, is_super_tiebreak: false },
-    { my_games: 6, opp_games: 0, is_super_tiebreak: false }
+    { my_games: 6, opp_games: 0, is_tiebreak: false, is_super_tiebreak: false },
+    { my_games: 6, opp_games: 0, is_tiebreak: false, is_super_tiebreak: false }
   ]);
 
   let detailReply = null;
@@ -232,6 +232,39 @@ test('configmessage serves chronological Match History and detailed Match Detail
   let missingReply = null;
   handler.handleConfigMessage({ type: 'get_match_detail', match_id: 999 }, (r) => { missingReply = r; });
   assert.equal(missingReply.ok, false);
+});
+
+test('get_matches setSummaries includes is_tiebreak flag for 7-6 Tiebreak sets', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  // Build a 6-6 set then win tiebreak 7-0 -> 7-6 Tiebreak
+  const tbHistory = [];
+  for (let g = 0; g < 6; g += 1) {
+    for (let p = 0; p < 4; p += 1) tbHistory.push(O.ME_WINNER);
+    for (let p = 0; p < 4; p += 1) tbHistory.push(O.OPP_WINNER);
+  }
+  for (let p = 0; p < 7; p += 1) tbHistory.push(O.ME_WINNER);
+
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 250,
+    startTs: 1700060000,
+    endTs: 1700061800,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: tbHistory
+  }));
+
+  let historyReply = null;
+  handler.handleConfigMessage({ type: 'get_matches' }, (r) => { historyReply = r; });
+  assert.equal(historyReply.ok, true);
+  assert.deepEqual(historyReply.matches[0].sets, [
+    { my_games: 7, opp_games: 6, is_tiebreak: true, is_super_tiebreak: false }
+  ]);
 });
 
 test('start notifies watch with PKJS_READY and corrupt localStorage recovers cleanly', () => {

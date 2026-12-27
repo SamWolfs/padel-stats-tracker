@@ -63,12 +63,12 @@ static bool validate_packed_points(const uint8_t *packed, uint16_t history_len) 
   return true;
 }
 
-static bool is_valid_format(uint8_t fmt) {
-  return fmt <= (uint8_t)FORMAT_OPEN_ENDED;
+bool storage_is_valid_format(int32_t fmt) {
+  return fmt >= (int32_t)FORMAT_BEST_OF_3 && fmt <= (int32_t)FORMAT_OPEN_ENDED;
 }
 
-static bool is_valid_deuce_rule(uint8_t rule) {
-  return rule <= (uint8_t)DEUCE_ADVANTAGE;
+bool storage_is_valid_deuce_rule(int32_t rule) {
+  return rule >= (int32_t)DEUCE_GOLDEN_POINT && rule <= (int32_t)DEUCE_ADVANTAGE;
 }
 
 static bool is_valid_status(uint8_t status) {
@@ -150,7 +150,8 @@ static void load_queue_index(StorageStore *store) {
     e->data_slot = p[17];
 
     if (e->match_id == 0 || e->history_len == 0 || e->history_len > MAX_HISTORY ||
-        !is_valid_format(e->format) || !is_valid_deuce_rule(e->deuce_rule) ||
+        !storage_is_valid_format((int32_t)e->format) ||
+        !storage_is_valid_deuce_rule((int32_t)e->deuce_rule) ||
         !is_valid_status(e->status) || e->data_slot >= MAX_SYNC_QUEUE) {
       return;
     }
@@ -252,7 +253,8 @@ bool storage_load_settings(StorageStore *store, WatchSettings *out_settings) {
   if (buf[0] != 'P' || buf[1] != 'G' || buf[2] != STORAGE_SCHEMA_VERSION) {
     return false;
   }
-  if (!is_valid_format(buf[3]) || !is_valid_deuce_rule(buf[4])) {
+  if (!storage_is_valid_format((int32_t)buf[3]) ||
+      !storage_is_valid_deuce_rule((int32_t)buf[4])) {
     return false;
   }
 
@@ -275,8 +277,8 @@ StorageResult storage_save_settings(StorageStore *store, const WatchSettings *se
   if (!store || !store->backend || !store->backend->write_data || !settings) {
     return STORAGE_ERR_INVALID_ARG;
   }
-  if (!is_valid_format((uint8_t)settings->default_format) ||
-      !is_valid_deuce_rule((uint8_t)settings->default_deuce_rule) ||
+  if (!storage_is_valid_format((int32_t)settings->default_format) ||
+      !storage_is_valid_deuce_rule((int32_t)settings->default_deuce_rule) ||
       !storage_validate_button_map(settings->button_map)) {
     return STORAGE_ERR_INVALID_ARG;
   }
@@ -315,7 +317,8 @@ bool storage_load_active_match(StorageStore *store, ActiveMatchLog *out_log) {
   if (meta[0] != 'P' || meta[1] != 'A' || meta[2] != STORAGE_SCHEMA_VERSION) {
     return false;
   }
-  if (!is_valid_format(meta[3]) || !is_valid_deuce_rule(meta[4])) {
+  if (!storage_is_valid_format((int32_t)meta[3]) ||
+      !storage_is_valid_deuce_rule((int32_t)meta[4])) {
     return false;
   }
 
@@ -364,8 +367,8 @@ StorageResult storage_save_active_match(StorageStore *store, const ActiveMatchLo
     return STORAGE_ERR_INVALID_ARG;
   }
   if (log->match_id == 0 || log->history_len > MAX_HISTORY ||
-      !is_valid_format((uint8_t)log->format) ||
-      !is_valid_deuce_rule((uint8_t)log->deuce_rule)) {
+      !storage_is_valid_format((int32_t)log->format) ||
+      !storage_is_valid_deuce_rule((int32_t)log->deuce_rule)) {
     return STORAGE_ERR_INVALID_ARG;
   }
   if (!validate_packed_points(log->packed_history, log->history_len)) {
@@ -455,8 +458,8 @@ StorageResult storage_queue_enqueue(StorageStore *store, const ActiveMatchLog *l
     return STORAGE_ERR_EMPTY_MATCH;
   }
   if (log->match_id == 0 || log->history_len > MAX_HISTORY ||
-      !is_valid_format((uint8_t)log->format) ||
-      !is_valid_deuce_rule((uint8_t)log->deuce_rule) ||
+      !storage_is_valid_format((int32_t)log->format) ||
+      !storage_is_valid_deuce_rule((int32_t)log->deuce_rule) ||
       !is_valid_status((uint8_t)status) ||
       !validate_packed_points(log->packed_history, log->history_len)) {
     return STORAGE_ERR_INVALID_ARG;
@@ -614,11 +617,6 @@ static bool pebble_exists(uint32_t key, void *ctx) {
   return persist_exists(key);
 }
 
-static int pebble_get_size(uint32_t key, void *ctx) {
-  (void)ctx;
-  return persist_get_size(key);
-}
-
 static int pebble_read_data(uint32_t key, void *buf, size_t buf_size, void *ctx) {
   (void)ctx;
   return persist_read_data(key, buf, buf_size);
@@ -636,7 +634,6 @@ static int pebble_delete_key(uint32_t key, void *ctx) {
 
 static const StorageBackend s_pebble_backend = {
   .exists = pebble_exists,
-  .get_size = pebble_get_size,
   .read_data = pebble_read_data,
   .write_data = pebble_write_data,
   .delete_key = pebble_delete_key,

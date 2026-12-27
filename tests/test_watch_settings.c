@@ -6,94 +6,12 @@
 
 #include "app_state.h"
 #include "haptics.h"
+#include "mock_flash.h"
 #include "scoring.h"
 #include "storage.h"
 #include "watch_settings.h"
 
-#define MOCK_MAX_KEYS 16
-
-typedef struct {
-  bool used;
-  uint32_t key;
-  size_t size;
-  uint8_t data[STORAGE_MAX_KEY_BYTES];
-} MockKey;
-
-typedef struct {
-  MockKey keys[MOCK_MAX_KEYS];
-} MockFlash;
-
-static MockKey *find_key(MockFlash *flash, uint32_t key) {
-  for (int i = 0; i < MOCK_MAX_KEYS; i++) {
-    if (flash->keys[i].used && flash->keys[i].key == key) {
-      return &flash->keys[i];
-    }
-  }
-  return NULL;
-}
-
-static bool mock_exists(uint32_t key, void *ctx) {
-  return find_key((MockFlash *)ctx, key) != NULL;
-}
-
-static int mock_get_size(uint32_t key, void *ctx) {
-  MockKey *k = find_key((MockFlash *)ctx, key);
-  return k ? (int)k->size : -9;
-}
-
-static int mock_read(uint32_t key, void *buf, size_t buf_size, void *ctx) {
-  MockKey *k = find_key((MockFlash *)ctx, key);
-  if (!k) {
-    return -9;
-  }
-  size_t n = k->size < buf_size ? k->size : buf_size;
-  memcpy(buf, k->data, n);
-  return (int)n;
-}
-
-static int mock_write(uint32_t key, const void *data, size_t size, void *ctx) {
-  MockFlash *flash = (MockFlash *)ctx;
-  if (!data || size == 0 || size > STORAGE_MAX_KEY_BYTES) {
-    return -4;
-  }
-  MockKey *k = find_key(flash, key);
-  if (!k) {
-    for (int i = 0; i < MOCK_MAX_KEYS; i++) {
-      if (!flash->keys[i].used) {
-        k = &flash->keys[i];
-        k->used = true;
-        k->key = key;
-        break;
-      }
-    }
-  }
-  if (!k) {
-    return -6;
-  }
-  memcpy(k->data, data, size);
-  k->size = size;
-  return (int)size;
-}
-
-static int mock_delete(uint32_t key, void *ctx) {
-  MockKey *k = find_key((MockFlash *)ctx, key);
-  if (!k) {
-    return -9;
-  }
-  memset(k, 0, sizeof(*k));
-  return 1;
-}
-
-static StorageBackend make_backend(MockFlash *flash) {
-  return (StorageBackend) {
-    .exists = mock_exists,
-    .get_size = mock_get_size,
-    .read_data = mock_read,
-    .write_data = mock_write,
-    .delete_key = mock_delete,
-    .ctx = flash
-  };
-}
+#define make_backend mock_flash_make_backend
 
 static void test_decode_and_validate_settings_payload(void) {
   WatchSettings out;
@@ -239,6 +157,16 @@ static void test_apply_settings_at_zero_vs_mid_match(void) {
   invalid.button_map[GESTURE_UP_DOUBLE] = invalid.button_map[GESTURE_UP_SINGLE];
   assert(!watch_settings_apply(&store, &current, &log, &state, &invalid, &rules_applied_now));
   assert(current.button_map[GESTURE_UP_DOUBLE] == OUTCOME_PARTNER_WINNER);
+
+  /* Undoing all points back to 0-0 unlocks queued default rules to match restart behavior */
+  assert(scoring_undo_point(&log, &state));
+  assert(log.history_len == 1);
+  assert(!scoring_apply_rule_defaults(&log, &state, current.default_format, current.default_deuce_rule));
+  assert(scoring_undo_point(&log, &state));
+  assert(log.history_len == 0);
+  assert(scoring_apply_rule_defaults(&log, &state, current.default_format, current.default_deuce_rule));
+  assert(log.format == FORMAT_OPEN_ENDED);
+  assert(log.deuce_rule == DEUCE_GOLDEN_POINT);
 
   printf("PASS test_apply_settings_at_zero_vs_mid_match\n");
 }

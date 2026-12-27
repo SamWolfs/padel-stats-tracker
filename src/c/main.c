@@ -37,7 +37,7 @@ static AppTimer *s_cooldown_timer = NULL;
 static bool s_show_back_hint = false;
 static AppTimer *s_back_hint_timer = NULL;
 static bool s_show_cap_warning = false;
-static char s_last_action[28] = "Ready";
+static char s_footer_status[28] = "Ready";
 
 static AppContext s_app_ctx;
 
@@ -109,6 +109,22 @@ static void persist_active_match(void) {
   }
 }
 
+static void update_footer_for_match_state(const char *fallback_text) {
+  if (scoring_is_at_capacity(&s_match_log) && !s_match_state.is_complete) {
+    s_show_cap_warning = true;
+    snprintf(s_footer_status, sizeof(s_footer_status), "512-pt cap!");
+  } else if (s_match_state.is_complete) {
+    if (s_match_log.format == FORMAT_OPEN_ENDED) {
+      snprintf(s_footer_status, sizeof(s_footer_status), "5 Sets Done");
+    } else {
+      snprintf(s_footer_status, sizeof(s_footer_status), "%s",
+               s_match_state.our_team_won ? "Match Won!" : "Match Lost");
+    }
+  } else if (fallback_text) {
+    snprintf(s_footer_status, sizeof(s_footer_status), "%s", fallback_text);
+  }
+}
+
 static void start_fresh_match(const char *footer_text) {
   cancel_highlight_timer();
   cancel_cooldown_timer();
@@ -124,7 +140,7 @@ static void start_fresh_match(const char *footer_text) {
                    s_settings.default_format, s_settings.default_deuce_rule);
   scoring_replay(&s_match_log, &s_match_state);
   persist_active_match();
-  snprintf(s_last_action, sizeof(s_last_action), "%s", footer_text);
+  snprintf(s_footer_status, sizeof(s_footer_status), "%s", footer_text);
 
   ui_confirm_queue_full_pop_if_open();
   ui_confirm_discard_pop_if_open();
@@ -145,6 +161,12 @@ static void perform_undo(void) {
     return;
   }
 
+  if (s_match_log.history_len == 0) {
+    scoring_apply_rule_defaults(&s_match_log, &s_match_state,
+                                s_settings.default_format,
+                                s_settings.default_deuce_rule);
+  }
+
   persist_active_match();
 
   cancel_cooldown_timer();
@@ -155,9 +177,9 @@ static void perform_undo(void) {
   haptics_play_undo(s_settings.haptics_enabled);
 
   if (s_match_log.history_len == 0) {
-    snprintf(s_last_action, sizeof(s_last_action), "Ready");
+    snprintf(s_footer_status, sizeof(s_footer_status), "Ready");
   } else {
-    snprintf(s_last_action, sizeof(s_last_action), "Last: Undo");
+    snprintf(s_footer_status, sizeof(s_footer_status), "Last: Undo");
   }
 
   APP_LOG(APP_LOG_LEVEL_INFO,
@@ -238,96 +260,29 @@ static void on_discard_and_reset(void) {
 }
 
 static void on_settings_changed(void) {
+  WatchSettings updated = s_settings;
+  bool applied = false;
+  if (!watch_settings_apply(&s_storage, &s_settings, &s_match_log, &s_match_state,
+                            &updated, &applied)) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "settings_changed apply failed");
+    return;
+  }
   if (!s_settings.haptics_enabled) {
     vibes_cancel();
   }
-  bool applied = scoring_apply_rule_defaults(&s_match_log, &s_match_state,
-                                             s_settings.default_format,
-                                             s_settings.default_deuce_rule);
-  StorageResult res = storage_save_settings(&s_storage, &s_settings);
-  if (res != STORAGE_OK) {
-    APP_LOG(APP_LOG_LEVEL_ERROR, "storage_save_settings failed err=%d", (int)res);
-  }
-  if (applied) {
-    persist_active_match();
-  }
-  APP_LOG(APP_LOG_LEVEL_INFO, "settings_changed applied_now=%d saved=%d",
-          (int)applied, (int)(res == STORAGE_OK));
+  APP_LOG(APP_LOG_LEVEL_INFO, "settings_changed applied_now=%d", (int)applied);
   request_redraw();
 }
 
-static bool read_tuple_int32(const Tuple *t, int32_t *out) {
-  if (!t || !out) {
-    return false;
-  }
-  if (t->type == TUPLE_INT) {
-    if (t->length == 1) {
-      *out = (int32_t)t->value->int8;
-      return true;
-    }
-    if (t->length == 2) {
-      *out = (int32_t)t->value->int16;
-      return true;
-    }
-    if (t->length == 4) {
-      *out = t->value->int32;
-      return true;
-    }
-    return false;
-  }
-  if (t->type == TUPLE_UINT) {
-    if (t->length == 1) {
-      *out = (int32_t)t->value->uint8;
-      return true;
-    }
-    if (t->length == 2) {
-      *out = (int32_t)t->value->uint16;
-      return true;
-    }
-    if (t->length == 4) {
-      *out = (int32_t)t->value->uint32;
-      return true;
-    }
-    return false;
-  }
-  return false;
-}
-
-static void on_app_message_inbox(DictionaryIterator *iterator, void *ctx) {
+static void on_settings_received(const WatchSettings *incoming, void *ctx) {
   (void)ctx;
-  if (!iterator) {
-    return;
-  }
-
-  Tuple *t_fmt = dict_find(iterator, MESSAGE_KEY_CFG_FORMAT);
-  Tuple *t_deuce = dict_find(iterator, MESSAGE_KEY_CFG_DEUCE);
-  Tuple *t_hap = dict_find(iterator, MESSAGE_KEY_CFG_HAPTICS);
-  Tuple *t_map = dict_find(iterator, MESSAGE_KEY_CFG_BUTTON_MAP);
-
-  if (!t_fmt && !t_deuce && !t_hap && !t_map) {
-    return;
-  }
-
-  int32_t fmt = -1;
-  int32_t deuce = -1;
-  int32_t hap = -1;
-  WatchSettings incoming;
-  bool valid = read_tuple_int32(t_fmt, &fmt) &&
-               read_tuple_int32(t_deuce, &deuce) &&
-               read_tuple_int32(t_hap, &hap) &&
-               t_map && t_map->type == TUPLE_BYTE_ARRAY &&
-               watch_settings_decode_and_validate(fmt, deuce, hap,
-                                                  t_map->value->data,
-                                                  (size_t)t_map->length,
-                                                  &incoming);
-  if (!valid) {
-    APP_LOG(APP_LOG_LEVEL_WARNING, "settings_rx rejected invalid payload");
+  if (!incoming) {
     return;
   }
 
   bool rules_applied_now = false;
   if (!watch_settings_apply(&s_storage, &s_settings, &s_match_log, &s_match_state,
-                            &incoming, &rules_applied_now)) {
+                            incoming, &rules_applied_now)) {
     APP_LOG(APP_LOG_LEVEL_WARNING, "settings_rx apply failed");
     return;
   }
@@ -337,6 +292,7 @@ static void on_app_message_inbox(DictionaryIterator *iterator, void *ctx) {
   }
 
   ui_settings_notify_updated();
+  ui_menu_notify_settings_updated();
   request_redraw();
 
   APP_LOG(APP_LOG_LEVEL_INFO,
@@ -384,7 +340,7 @@ static void handle_point_gesture(ButtonGesture gesture) {
 
   if (scoring_is_at_capacity(&s_match_log)) {
     s_show_cap_warning = true;
-    snprintf(s_last_action, sizeof(s_last_action), "512-pt cap!");
+    snprintf(s_footer_status, sizeof(s_footer_status), "512-pt cap!");
     haptics_play_warning(s_settings.haptics_enabled);
     APP_LOG(APP_LOG_LEVEL_INFO, "cap_warning rejected history_len=%u",
             (unsigned)s_match_log.history_len);
@@ -410,21 +366,13 @@ static void handle_point_gesture(ButtonGesture gesture) {
   cancel_highlight_timer();
   s_highlight_timer = app_timer_register(HIGHLIGHT_DURATION_MS, highlight_timer_callback, NULL);
 
-  if (scoring_is_at_capacity(&s_match_log) && !s_match_state.is_complete) {
-    s_show_cap_warning = true;
-    snprintf(s_last_action, sizeof(s_last_action), "512-pt cap!");
-  } else if (s_match_state.is_complete) {
-    if (s_match_log.format == FORMAT_OPEN_ENDED) {
-      snprintf(s_last_action, sizeof(s_last_action), "5 Sets Done");
-    } else {
-      snprintf(s_last_action, sizeof(s_last_action), "%s",
-               s_match_state.our_team_won ? "Match Won!" : "Match Lost");
-    }
-  } else if (milestone == MILESTONE_SET_WON) {
-    snprintf(s_last_action, sizeof(s_last_action), "Set! %s", outcome_short_label(outcome));
+  char fallback_footer[28];
+  if (milestone == MILESTONE_SET_WON) {
+    snprintf(fallback_footer, sizeof(fallback_footer), "Set! %s", outcome_short_label(outcome));
   } else {
-    snprintf(s_last_action, sizeof(s_last_action), "Last: %s", outcome_short_label(outcome));
+    snprintf(fallback_footer, sizeof(fallback_footer), "Last: %s", outcome_short_label(outcome));
   }
+  update_footer_for_match_state(fallback_footer);
 
   APP_LOG(APP_LOG_LEVEL_INFO,
           "point outcome=%s len=%u set=%u games=%u-%u pts=%u-%u tb=%d stb=%d complete=%d",
@@ -661,12 +609,9 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   static const PointOutcome k_left_outcomes[3] = {
     OUTCOME_ME_WINNER, OUTCOME_PARTNER_WINNER, OUTCOME_OPP_UE
   };
-  static const char *k_left_labels[3] = { "Me W", "Ptr W", "Opp UE" };
-
   static const PointOutcome k_right_outcomes[3] = {
     OUTCOME_ME_UE, OUTCOME_PARTNER_UE, OUTCOME_OPP_WINNER
   };
-  static const char *k_right_labels[3] = { "Me UE", "Ptr UE", "Opp W" };
 
   for (int row = 0; row < 3; row++) {
     int16_t y = grid_top + row * row_h;
@@ -674,11 +619,11 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     PointOutcome ro = k_right_outcomes[row];
 
     draw_stat_cell(ctx, GRect(0, y, mid_x, row_h),
-                   k_left_labels[row], s_match_state.stats[lo],
+                   outcome_short_label(lo), s_match_state.stats[lo],
                    GColorMintGreen, s_highlighted_outcome == lo);
 
     draw_stat_cell(ctx, GRect(mid_x + 1, y, w - mid_x - 1, row_h),
-                   k_right_labels[row], s_match_state.stats[ro],
+                   outcome_short_label(ro), s_match_state.stats[ro],
                    GColorSunsetOrange, s_highlighted_outcome == ro);
   }
 
@@ -690,7 +635,8 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     graphics_draw_text(ctx, "2x BACK to exit", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(4, footer_y + 4, w - 8, footer_h - 4),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  } else if (s_show_cap_warning || scoring_is_at_capacity(&s_match_log)) {
+  } else if (s_show_cap_warning ||
+             (scoring_is_at_capacity(&s_match_log) && !s_match_state.is_complete)) {
     graphics_context_set_fill_color(ctx, GColorSunsetOrange);
     graphics_fill_rect(ctx, GRect(0, footer_y + 1, w, footer_h - 1), 0, GCornerNone);
     graphics_context_set_text_color(ctx, GColorBlack);
@@ -699,7 +645,7 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   } else {
     graphics_context_set_text_color(ctx, GColorWhite);
-    graphics_draw_text(ctx, s_last_action, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+    graphics_draw_text(ctx, s_footer_status, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                        GRect(6, footer_y + 4, w - 82, footer_h - 4),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
@@ -748,19 +694,9 @@ static void init(void) {
                                       s_settings.default_deuce_rule)) {
         persist_active_match();
       }
-      snprintf(s_last_action, sizeof(s_last_action), "Ready");
-    } else if (scoring_is_at_capacity(&s_match_log) && !s_match_state.is_complete) {
-      s_show_cap_warning = true;
-      snprintf(s_last_action, sizeof(s_last_action), "512-pt cap!");
-    } else if (s_match_state.is_complete) {
-      if (s_match_log.format == FORMAT_OPEN_ENDED) {
-        snprintf(s_last_action, sizeof(s_last_action), "5 Sets Done");
-      } else {
-        snprintf(s_last_action, sizeof(s_last_action), "%s",
-                 s_match_state.our_team_won ? "Match Won!" : "Match Lost");
-      }
+      snprintf(s_footer_status, sizeof(s_footer_status), "Ready");
     } else {
-      snprintf(s_last_action, sizeof(s_last_action), "Restored");
+      update_footer_for_match_state("Restored");
     }
   } else {
     uint32_t now = (uint32_t)time(NULL);
@@ -769,7 +705,7 @@ static void init(void) {
                      s_settings.default_format, s_settings.default_deuce_rule);
     scoring_replay(&s_match_log, &s_match_state);
     persist_active_match();
-    snprintf(s_last_action, sizeof(s_last_action), "Ready");
+    snprintf(s_footer_status, sizeof(s_footer_status), "Ready");
   }
 
   input_guard_init(&s_input_guard);
@@ -816,7 +752,7 @@ static void init(void) {
   }
 
   sync_pebble_init(&s_sync, &s_storage, on_sync_state_changed, NULL);
-  sync_pebble_set_inbox_callback(on_app_message_inbox, NULL);
+  sync_pebble_set_settings_callback(on_settings_received, NULL);
   if (!sync_flush(&s_sync)) {
     sync_pebble_send_watch_ready();
   }

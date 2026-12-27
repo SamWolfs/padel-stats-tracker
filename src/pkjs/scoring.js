@@ -488,6 +488,22 @@ function unpackHistory(bytes, historyLen) {
   return out;
 }
 
+function replayRecord(rec) {
+  return replay({
+    format: rec.format,
+    deuce_rule: rec.deuce_rule,
+    history: unpackHistory(rec.packed_history, rec.history_len)
+  });
+}
+
+function replayRecordDetailed(rec) {
+  return replayDetailed({
+    format: rec.format,
+    deuce_rule: rec.deuce_rule,
+    history: unpackHistory(rec.packed_history, rec.history_len)
+  });
+}
+
 module.exports = {
   MAX_HISTORY: MAX_HISTORY,
   MAX_SETS: MAX_SETS,
@@ -502,6 +518,8 @@ module.exports = {
   createMatchLog: createMatchLog,
   replay: replay,
   replayDetailed: replayDetailed,
+  replayRecord: replayRecord,
+  replayRecordDetailed: replayRecordDetailed,
   recordPoint: recordPoint,
   undoPoint: undoPoint,
   applyRuleDefaults: applyRuleDefaults,

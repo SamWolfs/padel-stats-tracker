@@ -4,95 +4,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "mock_flash.h"
 #include "scoring.h"
 #include "storage.h"
 #include "sync.h"
 
-#define MOCK_MAX_KEYS 64
-
-typedef struct {
-  bool used;
-  uint32_t key;
-  size_t size;
-  uint8_t data[STORAGE_MAX_KEY_BYTES];
-} MockKeySlot;
-
-typedef struct {
-  MockKeySlot slots[MOCK_MAX_KEYS];
-} MockFlash;
-
-static MockKeySlot *mock_find(MockFlash *flash, uint32_t key) {
-  for (size_t i = 0; i < MOCK_MAX_KEYS; i++) {
-    if (flash->slots[i].used && flash->slots[i].key == key) {
-      return &flash->slots[i];
-    }
-  }
-  return NULL;
-}
-
-static bool mock_exists(uint32_t key, void *ctx) {
-  return mock_find((MockFlash *)ctx, key) != NULL;
-}
-
-static int mock_get_size(uint32_t key, void *ctx) {
-  MockKeySlot *slot = mock_find((MockFlash *)ctx, key);
-  return slot ? (int)slot->size : -9;
-}
-
-static int mock_read_data(uint32_t key, void *buf, size_t buf_size, void *ctx) {
-  MockKeySlot *slot = mock_find((MockFlash *)ctx, key);
-  if (!slot) {
-    return -9;
-  }
-  size_t n = slot->size < buf_size ? slot->size : buf_size;
-  memcpy(buf, slot->data, n);
-  return (int)n;
-}
-
-static int mock_write_data(uint32_t key, const void *data, size_t size, void *ctx) {
-  MockFlash *flash = (MockFlash *)ctx;
-  if (!data || size == 0 || size > STORAGE_MAX_KEY_BYTES) {
-    return -4;
-  }
-  MockKeySlot *slot = mock_find(flash, key);
-  if (!slot) {
-    for (size_t i = 0; i < MOCK_MAX_KEYS; i++) {
-      if (!flash->slots[i].used) {
-        slot = &flash->slots[i];
-        slot->used = true;
-        slot->key = key;
-        break;
-      }
-    }
-  }
-  if (!slot) {
-    return -6;
-  }
-  memcpy(slot->data, data, size);
-  slot->size = size;
-  return (int)size;
-}
-
-static int mock_delete_key(uint32_t key, void *ctx) {
-  MockFlash *flash = (MockFlash *)ctx;
-  MockKeySlot *slot = mock_find(flash, key);
-  if (!slot) {
-    return -9;
-  }
-  memset(slot, 0, sizeof(*slot));
-  return 1;
-}
-
-static StorageBackend make_flash_backend(MockFlash *flash) {
-  return (StorageBackend) {
-    .exists = mock_exists,
-    .get_size = mock_get_size,
-    .read_data = mock_read_data,
-    .write_data = mock_write_data,
-    .delete_key = mock_delete_key,
-    .ctx = flash
-  };
-}
+#define make_flash_backend mock_flash_make_backend
 
 typedef struct {
   bool connected;

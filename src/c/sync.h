@@ -50,17 +50,16 @@ void sync_on_pkjs_ready(SyncManager *mgr);
 
 uint8_t sync_pending_count(const SyncManager *mgr);
 bool sync_is_in_flight(const SyncManager *mgr);
-SyncResult sync_last_result(const SyncManager *mgr);
 
 #ifdef PBL_SDK_3
 #include <pebble.h>
 
 typedef void (*SyncStateChangedCallback)(uint8_t pending_count, SyncState state, void *ctx);
-typedef void (*SyncInboxCallback)(DictionaryIterator *iterator, void *ctx);
+typedef void (*SyncSettingsCallback)(const WatchSettings *incoming, void *ctx);
 
 void sync_pebble_init(SyncManager *mgr, StorageStore *store,
                       SyncStateChangedCallback on_changed, void *cb_ctx);
-void sync_pebble_set_inbox_callback(SyncInboxCallback cb, void *ctx);
+void sync_pebble_set_settings_callback(SyncSettingsCallback cb, void *ctx);
 bool sync_pebble_send_watch_ready(void);
 void sync_pebble_deinit(void);
 #endif

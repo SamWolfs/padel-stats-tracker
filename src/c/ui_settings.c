@@ -167,9 +167,3 @@ void ui_settings_notify_updated(void) {
     menu_layer_reload_data(s_menu_layer);
   }
 }
-
-void ui_settings_pop_if_open(void) {
-  if (s_window && window_stack_contains_window(s_window)) {
-    window_stack_remove(s_window, true);
-  }
-}

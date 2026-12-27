@@ -98,19 +98,27 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
 
   const readyListeners = [];
   const messageListeners = [];
+  const sentConfigMessages = [];
+  const readyMode = env.readyMode || 'emit-on-listen';
 
   const PebbleBridge = {
-    readyTargets() { return ['pkjs']; },
+    readyTargets() {
+      if (readyMode === 'not-ready') return [];
+      return ['pkjs'];
+    },
     addEventListener(type, cb) {
       if (type === 'ready') {
         readyListeners.push(cb);
-        cb({ type: 'ready', target: 'pkjs' });
+        if (readyMode === 'emit-on-listen') {
+          cb({ type: 'ready', target: 'pkjs' });
+        }
       } else if (type === 'message') {
         messageListeners.push(cb);
       }
     },
     removeEventListener() {},
     sendMessage(target, payload) {
+      sentConfigMessages.push({ target, payload });
       if (target !== 'pkjs') {
         return Promise.resolve({ ok: false, error: 'Unsupported target' });
       }
@@ -129,6 +137,8 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
   const clipboardWrites = [];
   const execCopyCalls = [];
   const blobStore = new Map();
+  const revokedUrls = [];
+  const scheduledTimers = [];
   let nextBlobId = 1;
 
   class FakeBlob {
@@ -145,6 +155,7 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
       return url;
     },
     revokeObjectURL(url) {
+      revokedUrls.push(url);
       blobStore.delete(url);
     }
   };
@@ -220,6 +231,23 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
     };
   }
 
+  const sandboxSetTimeout = env.captureTimers
+    ? function (fn, delay) {
+        const entry = { fn, delay, cleared: false };
+        scheduledTimers.push(entry);
+        return entry;
+      }
+    : function (fn, delay) {
+        const t = setTimeout(fn, delay);
+        if (t && typeof t.unref === 'function') t.unref();
+        return t;
+      };
+  const sandboxClearTimeout = env.captureTimers
+    ? function (entry) {
+        if (entry) entry.cleared = true;
+      }
+    : clearTimeout;
+
   const sandbox = {
     window: null,
     document: documentStub,
@@ -237,8 +265,8 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
     JSON,
     Promise,
     encodeURIComponent,
-    setTimeout,
-    clearTimeout
+    setTimeout: sandboxSetTimeout,
+    clearTimeout: sandboxClearTimeout
   };
   sandbox.window = sandbox;
 
@@ -251,6 +279,13 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
     downloads,
     clipboardWrites,
     execCopyCalls,
+    blobStore,
+    revokedUrls,
+    scheduledTimers,
+    sentConfigMessages,
+    emitReady(target) {
+      readyListeners.forEach((cb) => cb({ type: 'ready', target: target || 'pkjs' }));
+    },
     async flushMicrotasks() {
       await new Promise((r) => setTimeout(r, 15));
     }
@@ -276,6 +311,8 @@ test('config.html is 100% offline with zero external CDN or network dependencies
   assert.doesNotMatch(html, /<script[^>]+src=/i, 'no external script src allowed');
   assert.doesNotMatch(html, /<link[^>]+rel=["']stylesheet["']/i, 'no external stylesheet links allowed');
   assert.doesNotMatch(html, /@import\s+/i, 'no CSS @import allowed');
+  const scriptMatches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+  assert.equal(scriptMatches.length, 1, 'config.html should contain a single unified <script> module');
 });
 
 test('config.html renders chronological Match History with W/L and Match Status badges, and opens Match Detail', async () => {
@@ -1107,5 +1144,139 @@ test('config.html Watch Settings validates 1-to-1 Button Mapping, persists & pus
     CFG_HAPTICS: 1,
     CFG_BUTTON_MAP: [0, 1, 2, 3, 4, 5]
   });
+});
+
+test('config.html checks Pebble.readyTargets() on init without double-initializing', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = {
+    sendAppMessage() {},
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 901, startTs: 1700500000, endTs: 1700500600,
+    format: scoring.MatchFormat.SUPER_TIEBREAK, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.ME_WINNER]
+  }));
+
+  // Case 1: pkjs is already in readyTargets() and addEventListener('ready') does NOT retroactively emit
+  const pageAlreadyReady = mountConfigPage(syncHandler, pebbleHarness, { readyMode: 'already-ready-no-emit' });
+  await pageAlreadyReady.flushMicrotasks();
+
+  const getMatchesCalls1 = pageAlreadyReady.sentConfigMessages.filter((m) => m.payload.type === 'get_matches');
+  assert.equal(getMatchesCalls1.length, 1, 'should load Match History once via readyTargets()');
+  assert.match(pageAlreadyReady.elements.get('history-list').innerHTML, /data-match-id="901"/);
+
+  // If a late ready event also fires later, it must NOT double-fetch
+  pageAlreadyReady.emitReady('pkjs');
+  await pageAlreadyReady.flushMicrotasks();
+  assert.equal(
+    pageAlreadyReady.sentConfigMessages.filter((m) => m.payload.type === 'get_matches').length,
+    1,
+    'late ready event after readyTargets() init must not double-fetch'
+  );
+
+  // Case 2: both addEventListener('ready') emits AND readyTargets() contains 'pkjs' -> still only 1 fetch
+  const pageEmitAndReady = mountConfigPage(syncHandler, pebbleHarness, { readyMode: 'emit-on-listen' });
+  await pageEmitAndReady.flushMicrotasks();
+  assert.equal(
+    pageEmitAndReady.sentConfigMessages.filter((m) => m.payload.type === 'get_matches').length,
+    1,
+    'emit-on-listen + readyTargets() must not double-fetch'
+  );
+});
+
+test('config.html defers URL.revokeObjectURL by 1000ms after file download click', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness, { captureTimers: true });
+  await page.flushMicrotasks();
+
+  page.elements.get('tab-backup').click();
+  await page.flushMicrotasks();
+  page.elements.get('btn-download-json').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.downloads.length, 1);
+  const blobUrl = page.downloads[0].href;
+  assert.ok(blobUrl.startsWith('blob:'));
+  assert.equal(page.revokedUrls.length, 0, 'blob URL must NOT be revoked synchronously after click');
+  assert.equal(page.blobStore.has(blobUrl), true, 'blob URL must remain alive immediately after click');
+
+  const revokeTimer = page.scheduledTimers.find((t) => t.delay === 1000);
+  assert.ok(revokeTimer, 'URL.revokeObjectURL must be deferred with setTimeout(..., 1000)');
+  revokeTimer.fn();
+  assert.deepEqual(page.revokedUrls, [blobUrl]);
+  assert.equal(page.blobStore.has(blobUrl), false);
+});
+
+test('config.html uses canonical Glossary labels, renders TB chip in History, and updates status text on Watch Settings tab', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const settingsStore = settingsStoreMod.createSettingsStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store, settingsStore });
+
+  const O = scoring.PointOutcome;
+  // Build a 6-6 set won 7-6 in a Tiebreak using all 6 Point Outcomes
+  const history = [
+    O.ME_WINNER, O.PARTNER_WINNER, O.OPP_UE, O.ME_WINNER,     // 1-0
+    O.ME_UE, O.PARTNER_UE, O.OPP_WINNER, O.OPP_WINNER         // 1-1
+  ];
+  for (let g = 0; g < 5; g += 1) {
+    for (let p = 0; p < 4; p += 1) history.push(O.ME_WINNER);
+    for (let p = 0; p < 4; p += 1) history.push(O.OPP_WINNER);
+  }
+  for (let p = 0; p < 7; p += 1) history.push(O.ME_WINNER);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 950, startTs: 1700600000, endTs: 1700603600,
+    format: scoring.MatchFormat.SUPER_TIEBREAK, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  const historyHtml = page.elements.get('history-list').innerHTML;
+  assert.match(historyHtml, /Best of 3 \(Super-Tiebreak\)/, 'canonical Super-Tiebreak format label required');
+  assert.doesNotMatch(historyHtml, /Super-TB/, 'avoided Super-TB abbreviation must not appear');
+  assert.match(historyHtml, /7-6<small>TB<\/small>/, 'Match History must render TB chip for 7-6 tiebreak set');
+
+  await page.window.PadelCompanion.openMatchDetail(950);
+  await page.flushMicrotasks();
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+  assert.match(detailHtml, /Me Winner/);
+  assert.match(detailHtml, /Partner Winner/);
+  assert.match(detailHtml, /Opponents Unforced Error/);
+  assert.match(detailHtml, /Me Unforced Error/);
+  assert.match(detailHtml, /Partner Unforced Error/);
+  assert.match(detailHtml, /Opponents Winner/);
+  assert.doesNotMatch(detailHtml, />Opp UE</);
+  assert.doesNotMatch(detailHtml, />Opp W</);
+  assert.doesNotMatch(detailHtml, />Me UE</);
+  assert.doesNotMatch(detailHtml, />Partner UE</);
+
+  // Dynamically populated Button Mapping select options
+  const map0Html = page.elements.get('cfg-map-0').innerHTML;
+  assert.match(map0Html, /Me Winner \(\+ Won\)/);
+  assert.match(map0Html, /Opponents Unforced Error \(\+ Won\)/);
+  assert.match(map0Html, /Opponents Winner \(- Lost\)/);
+
+  // Switching to Watch Settings tab updates #status-text
+  page.elements.get('tab-settings').click();
+  await page.flushMicrotasks();
+  assert.equal(page.elements.get('status-text').textContent, 'Watch Settings');
 });
 

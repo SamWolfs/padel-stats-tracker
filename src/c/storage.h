@@ -31,7 +31,6 @@ typedef struct {
 
 typedef struct {
   bool (*exists)(uint32_t key, void *ctx);
-  int (*get_size)(uint32_t key, void *ctx);
   int (*read_data)(uint32_t key, void *buf, size_t buf_size, void *ctx);
   int (*write_data)(uint32_t key, const void *data, size_t size, void *ctx);
   int (*delete_key)(uint32_t key, void *ctx);
@@ -57,6 +56,8 @@ typedef struct {
 } StorageStore;
 
 void storage_default_settings(WatchSettings *out_settings);
+bool storage_is_valid_format(int32_t fmt);
+bool storage_is_valid_deuce_rule(int32_t rule);
 bool storage_validate_button_map(const PointOutcome map[GESTURE_COUNT]);
 
 void storage_init(StorageStore *store, const StorageBackend *backend);

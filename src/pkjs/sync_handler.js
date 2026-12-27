@@ -17,18 +17,14 @@ function getPayloadValue(payload, name, numericKey) {
 }
 
 function summarizeRecord(rec) {
-  var unpacked = scoring.unpackHistory(rec.packed_history, rec.history_len);
-  var detailed = scoring.replayDetailed({
-    format: rec.format,
-    deuce_rule: rec.deuce_rule,
-    history: unpacked
-  });
+  var detailed = scoring.replayRecordDetailed(rec);
   var setSummaries = [];
   var i;
   for (i = 0; i < detailed.sets.length; i += 1) {
     setSummaries.push({
       my_games: detailed.sets[i].my_games,
       opp_games: detailed.sets[i].opp_games,
+      is_tiebreak: detailed.sets[i].is_tiebreak,
       is_super_tiebreak: detailed.sets[i].is_super_tiebreak
     });
   }
@@ -54,12 +50,7 @@ function summarizeRecord(rec) {
 }
 
 function buildDetailForRecord(rec) {
-  var unpacked = scoring.unpackHistory(rec.packed_history, rec.history_len);
-  return scoring.replayDetailed({
-    format: rec.format,
-    deuce_rule: rec.deuce_rule,
-    history: unpacked
-  });
+  return scoring.replayRecordDetailed(rec);
 }
 
 function createSyncHandler(options) {
@@ -186,11 +177,19 @@ function createSyncHandler(options) {
     return { accepted: true, duplicate: res.duplicate, record: res.record };
   }
 
-  function handleConfigMessage(data, respond) {
-    var msg = data && typeof data === 'object' ? data : {};
-    var type = msg.type;
+  function respondAfterSettingsPush(respond) {
+    pushSettingsToWatch(function (pushed) {
+      respond({
+        ok: true,
+        settings: settingsStore.getSettings(),
+        pushed: pushed,
+        pending_push: settingsStore.hasPendingPush()
+      });
+    });
+  }
 
-    if (type === 'get_matches') {
+  var configHandlers = {
+    get_matches: function (msg, respond) {
       var stored = store.listMatches();
       var summaries = [];
       var i;
@@ -198,10 +197,9 @@ function createSyncHandler(options) {
         summaries.push(summarizeRecord(stored[i]));
       }
       respond({ ok: true, matches: summaries });
-      return;
-    }
+    },
 
-    if (type === 'get_match_detail') {
+    get_match_detail: function (msg, respond) {
       var id = Number(msg.match_id);
       var rec = store.getMatch(id);
       if (!rec) {
@@ -213,10 +211,9 @@ function createSyncHandler(options) {
         match: rec,
         detail: buildDetailForRecord(rec)
       });
-      return;
-    }
+    },
 
-    if (type === 'update_match_metadata') {
+    update_match_metadata: function (msg, respond) {
       var updateId = Number(msg.match_id);
       var patch = {};
       if (Object.prototype.hasOwnProperty.call(msg, 'partner')) patch.partner = msg.partner;
@@ -233,10 +230,9 @@ function createSyncHandler(options) {
         match: updateRes.record,
         summary: summarizeRecord(updateRes.record)
       });
-      return;
-    }
+    },
 
-    if (type === 'delete_match') {
+    delete_match: function (msg, respond) {
       var deleteId = Number(msg.match_id);
       var deleteRes = store.deleteMatch(deleteId);
       if (!deleteRes.deleted) {
@@ -247,10 +243,9 @@ function createSyncHandler(options) {
         ok: true,
         deleted_match_id: deleteId
       });
-      return;
-    }
+    },
 
-    if (type === 'get_aggregate_stats') {
+    get_aggregate_stats: function (msg, respond) {
       var partnerFilter = typeof msg.partner === 'string' ? msg.partner : '';
       var statsResult = aggregateStats.computeAggregateStats(store.listMatches(), {
         partner: partnerFilter
@@ -259,10 +254,9 @@ function createSyncHandler(options) {
         ok: true,
         stats: statsResult
       });
-      return;
-    }
+    },
 
-    if (type === 'export_json') {
+    export_json: function (msg, respond) {
       var allForJson = store.listMatches();
       respond({
         ok: true,
@@ -271,10 +265,9 @@ function createSyncHandler(options) {
         match_count: allForJson.length,
         content: backup.serializeBackupJson(allForJson)
       });
-      return;
-    }
+    },
 
-    if (type === 'export_csv') {
+    export_csv: function (msg, respond) {
       var allForCsv = store.listMatches();
       respond({
         ok: true,
@@ -283,10 +276,9 @@ function createSyncHandler(options) {
         match_count: allForCsv.length,
         content: backup.serializeMatchesCsv(allForCsv)
       });
-      return;
-    }
+    },
 
-    if (type === 'import_json') {
+    import_json: function (msg, respond) {
       var parsedBackup = backup.parseAndValidateBackup(msg.json);
       if (!parsedBackup.ok) {
         respond({
@@ -309,10 +301,9 @@ function createSyncHandler(options) {
         skipped: mergeRes.skipped + parsedBackup.duplicate_in_file,
         total: mergeRes.total
       });
-      return;
-    }
+    },
 
-    if (type === 'get_settings') {
+    get_settings: function (msg, respond) {
       if (!settingsStore) {
         respond({ ok: false, error: 'Settings store unavailable' });
         return;
@@ -322,10 +313,9 @@ function createSyncHandler(options) {
         settings: settingsStore.getSettings(),
         pending_push: settingsStore.hasPendingPush()
       });
-      return;
-    }
+    },
 
-    if (type === 'save_settings') {
+    save_settings: function (msg, respond) {
       if (!settingsStore) {
         respond({ ok: false, error: 'Settings store unavailable' });
         return;
@@ -335,34 +325,26 @@ function createSyncHandler(options) {
         respond({ ok: false, error: updated.error });
         return;
       }
-      pushSettingsToWatch(function (pushed) {
-        respond({
-          ok: true,
-          settings: settingsStore.getSettings(),
-          pushed: pushed,
-          pending_push: settingsStore.hasPendingPush()
-        });
-      });
-      return;
-    }
+      respondAfterSettingsPush(respond);
+    },
 
-    if (type === 'reset_settings') {
+    reset_settings: function (msg, respond) {
       if (!settingsStore) {
         respond({ ok: false, error: 'Settings store unavailable' });
         return;
       }
       settingsStore.resetToDefaults();
-      pushSettingsToWatch(function (pushed) {
-        respond({
-          ok: true,
-          settings: settingsStore.getSettings(),
-          pushed: pushed,
-          pending_push: settingsStore.hasPendingPush()
-        });
-      });
+      respondAfterSettingsPush(respond);
+    }
+  };
+
+  function handleConfigMessage(data, respond) {
+    var msg = data && typeof data === 'object' ? data : {};
+    var type = msg.type;
+    if (typeof type === 'string' && Object.prototype.hasOwnProperty.call(configHandlers, type)) {
+      configHandlers[type](msg, respond);
       return;
     }
-
     respond({ ok: false, error: 'Unknown message type: ' + String(type) });
   }
 

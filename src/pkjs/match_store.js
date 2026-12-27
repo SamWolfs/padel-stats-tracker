@@ -4,13 +4,10 @@
  * companion-edited metadata fields (partner, opponents, court, notes).
  */
 var scoring = require('./scoring');
+var isIntegerInRange = require('./validation').isIntegerInRange;
 
 var STORAGE_KEY = 'padel_stats_matches_v1';
 var SCHEMA_VERSION = 1;
-
-function isIntegerInRange(v, min, max) {
-  return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= min && v <= max;
-}
 
 function validateMatchRecord(rec) {
   if (!rec || typeof rec !== 'object') {

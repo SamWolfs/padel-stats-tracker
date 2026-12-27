@@ -213,7 +213,7 @@ static void draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_ind
       snprintf(subtitle, sizeof(subtitle), "%s | %s | %s",
                ui_format_match_format_short(cfg->default_format),
                ui_format_deuce_badge(cfg->default_deuce_rule),
-               cfg->haptics_enabled ? "Vibes On" : "Vibes Off");
+               cfg->haptics_enabled ? "Haptics On" : "Haptics Off");
       menu_cell_basic_draw(ctx, cell_layer, "Settings", subtitle, NULL);
       break;
     case MENU_ROW_SYNC_STATUS: {
@@ -340,6 +340,12 @@ void ui_menu_notify_sync_updated(bool sync_in_flight, uint8_t pending_count) {
       layer_mark_dirty(s_sync_canvas);
     }
   }
+  if (s_menu_layer) {
+    menu_layer_reload_data(s_menu_layer);
+  }
+}
+
+void ui_menu_notify_settings_updated(void) {
   if (s_menu_layer) {
     menu_layer_reload_data(s_menu_layer);
   }

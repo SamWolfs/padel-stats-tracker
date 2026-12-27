@@ -1,13 +1,5 @@
 #include "watch_settings.h"
 
-static bool is_valid_format_value(int32_t fmt) {
-  return fmt >= (int32_t)FORMAT_BEST_OF_3 && fmt <= (int32_t)FORMAT_OPEN_ENDED;
-}
-
-static bool is_valid_deuce_value(int32_t rule) {
-  return rule >= (int32_t)DEUCE_GOLDEN_POINT && rule <= (int32_t)DEUCE_ADVANTAGE;
-}
-
 bool watch_settings_decode_and_validate(int32_t format,
                                         int32_t deuce_rule,
                                         int32_t haptics_enabled,
@@ -17,7 +9,7 @@ bool watch_settings_decode_and_validate(int32_t format,
   if (!out_settings || !button_map_bytes || button_map_len != GESTURE_COUNT) {
     return false;
   }
-  if (!is_valid_format_value(format) || !is_valid_deuce_value(deuce_rule)) {
+  if (!storage_is_valid_format(format) || !storage_is_valid_deuce_rule(deuce_rule)) {
     return false;
   }
   if (haptics_enabled != 0 && haptics_enabled != 1) {
@@ -49,8 +41,8 @@ bool watch_settings_apply(StorageStore *store,
   if (!current_settings || !incoming) {
     return false;
   }
-  if (!is_valid_format_value((int32_t)incoming->default_format) ||
-      !is_valid_deuce_value((int32_t)incoming->default_deuce_rule) ||
+  if (!storage_is_valid_format((int32_t)incoming->default_format) ||
+      !storage_is_valid_deuce_rule((int32_t)incoming->default_deuce_rule) ||
       !storage_validate_button_map(incoming->button_map)) {
     return false;
   }
