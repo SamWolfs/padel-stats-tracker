@@ -98,15 +98,15 @@ static void sync_select_handler(ClickRecognizerRef recognizer, void *context) {
                         ? s_ctx->get_pending_sync_count()
                         : 0;
   bool connected = connection_service_peek_pebble_app_connection();
-  if (s_ctx && s_ctx->on_sync_now) {
-    s_ctx->on_sync_now();
-  }
   if (pending == 0) {
     snprintf(s_sync_feedback, sizeof(s_sync_feedback), "All matches synced");
   } else if (!connected) {
     snprintf(s_sync_feedback, sizeof(s_sync_feedback), "Phone disconnected");
   } else {
-    snprintf(s_sync_feedback, sizeof(s_sync_feedback), "Sync requested");
+    snprintf(s_sync_feedback, sizeof(s_sync_feedback), "Syncing...");
+  }
+  if (s_ctx && s_ctx->on_sync_now) {
+    s_ctx->on_sync_now();
   }
   if (s_sync_canvas) {
     layer_mark_dirty(s_sync_canvas);
@@ -322,5 +322,25 @@ void ui_menu_pop_if_open(void) {
   }
   if (s_window && window_stack_contains_window(s_window)) {
     window_stack_remove(s_window, true);
+  }
+}
+
+void ui_menu_notify_sync_updated(bool sync_in_flight, uint8_t pending_count) {
+  if (s_sync_window) {
+    if (sync_in_flight) {
+      snprintf(s_sync_feedback, sizeof(s_sync_feedback), "Syncing...");
+    } else if (pending_count == 0) {
+      snprintf(s_sync_feedback, sizeof(s_sync_feedback), "All matches synced");
+    } else if (!connection_service_peek_pebble_app_connection()) {
+      snprintf(s_sync_feedback, sizeof(s_sync_feedback), "Phone disconnected");
+    } else {
+      snprintf(s_sync_feedback, sizeof(s_sync_feedback), "Sync retry needed");
+    }
+    if (s_sync_canvas) {
+      layer_mark_dirty(s_sync_canvas);
+    }
+  }
+  if (s_menu_layer) {
+    menu_layer_reload_data(s_menu_layer);
   }
 }

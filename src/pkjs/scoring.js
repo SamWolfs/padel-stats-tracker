@@ -327,6 +327,146 @@ function netDiffTeam(state) {
   return netDiffMe(state) + netDiffPartner(state);
 }
 
+var POINT_LABELS = ['0', '15', '30', '40', 'Ad'];
+
+function computeNetDiffFromStats(stats) {
+  var me = stats[PointOutcome.ME_WINNER] - stats[PointOutcome.ME_UE];
+  var partner = stats[PointOutcome.PARTNER_WINNER] - stats[PointOutcome.PARTNER_UE];
+  return {
+    me: me,
+    partner: partner,
+    team: me + partner
+  };
+}
+
+function replayDetailed(log) {
+  var state = createEmptyState();
+  var sets = [];
+  var currentGame = null;
+  var totalPoints = 0;
+  var i;
+
+  for (i = 0; i < log.history.length; i += 1) {
+    var outcome = log.history[i];
+    if (state.is_complete || outcome < 0 || outcome >= PointOutcome.COUNT) {
+      continue;
+    }
+
+    var setIdx = state.current_set;
+    var prevMyGames = state.sets[setIdx].my_games;
+    var prevOppGames = state.sets[setIdx].opp_games;
+    var wasTiebreak = state.is_tiebreak;
+    var wasSuperTiebreak = state.is_super_tiebreak;
+    var prevMyPts = state.my_points;
+    var prevOppPts = state.opp_points;
+
+    while (sets.length <= setIdx) {
+      sets.push({
+        set_number: sets.length + 1,
+        my_games: 0,
+        opp_games: 0,
+        is_tiebreak: false,
+        is_super_tiebreak: false,
+        is_complete: false,
+        stats: [0, 0, 0, 0, 0, 0],
+        net_diff: { me: 0, partner: 0, team: 0 },
+        total_points: 0,
+        games: []
+      });
+    }
+
+    var setEntry = sets[setIdx];
+    if (!currentGame) {
+      currentGame = {
+        game_number: setEntry.games.length + 1,
+        is_tiebreak: wasTiebreak,
+        is_super_tiebreak: wasSuperTiebreak,
+        winner: null,
+        my_games_after: prevMyGames,
+        opp_games_after: prevOppGames,
+        points: []
+      };
+      setEntry.games.push(currentGame);
+    }
+
+    var ourPoint = isOurTeamPoint(outcome);
+    var milestone = applyOutcome(state, log.format, log.deuce_rule, outcome);
+
+    totalPoints += 1;
+    setEntry.stats[outcome] += 1;
+    setEntry.total_points += 1;
+    if (wasTiebreak) {
+      setEntry.is_tiebreak = true;
+    }
+    if (wasSuperTiebreak) {
+      setEntry.is_super_tiebreak = true;
+    }
+
+    var afterMyGames = state.sets[setIdx].my_games;
+    var afterOppGames = state.sets[setIdx].opp_games;
+    var gameFinished = (milestone !== PointMilestone.NONE) ||
+      (afterMyGames !== prevMyGames) ||
+      (afterOppGames !== prevOppGames);
+
+    var scoreAfter;
+    if (wasSuperTiebreak) {
+      if (gameFinished) {
+        scoreAfter = 'STB ' + afterMyGames + '-' + afterOppGames;
+      } else {
+        scoreAfter = 'STB ' + state.my_points + '-' + state.opp_points;
+      }
+    } else if (wasTiebreak) {
+      if (gameFinished) {
+        var finalMyTb = ourPoint ? (prevMyPts + 1) : prevMyPts;
+        var finalOppTb = ourPoint ? prevOppPts : (prevOppPts + 1);
+        scoreAfter = 'TB ' + finalMyTb + '-' + finalOppTb;
+      } else {
+        scoreAfter = 'TB ' + state.my_points + '-' + state.opp_points;
+      }
+    } else if (gameFinished) {
+      scoreAfter = 'Game';
+    } else if (state.my_points === 4) {
+      scoreAfter = 'Ad-In';
+    } else if (state.opp_points === 4) {
+      scoreAfter = 'Ad-Out';
+    } else {
+      scoreAfter = POINT_LABELS[state.my_points] + '-' + POINT_LABELS[state.opp_points];
+    }
+
+    currentGame.points.push({
+      index: totalPoints,
+      outcome: outcome,
+      our_team_point: ourPoint,
+      score_after: scoreAfter,
+      milestone: milestone
+    });
+    currentGame.my_games_after = afterMyGames;
+    currentGame.opp_games_after = afterOppGames;
+    setEntry.my_games = afterMyGames;
+    setEntry.opp_games = afterOppGames;
+
+    if (gameFinished) {
+      currentGame.winner = ourPoint ? 'our_team' : 'opponents';
+      currentGame = null;
+    }
+    if (milestone !== PointMilestone.NONE) {
+      setEntry.is_complete = true;
+    }
+  }
+
+  for (i = 0; i < sets.length; i += 1) {
+    sets[i].net_diff = computeNetDiffFromStats(sets[i].stats);
+  }
+
+  return {
+    state: state,
+    status: getMatchStatus(log, state),
+    net_diff: computeNetDiffFromStats(state.stats),
+    total_points: totalPoints,
+    sets: sets
+  };
+}
+
 function packHistory(outcomes) {
   var bytes = [];
   var i;
@@ -361,6 +501,7 @@ module.exports = {
   copyStateInto: copyStateInto,
   createMatchLog: createMatchLog,
   replay: replay,
+  replayDetailed: replayDetailed,
   recordPoint: recordPoint,
   undoPoint: undoPoint,
   applyRuleDefaults: applyRuleDefaults,

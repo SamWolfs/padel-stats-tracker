@@ -7,6 +7,7 @@
 #include "input_guard.h"
 #include "scoring.h"
 #include "storage.h"
+#include "sync.h"
 #include "ui_confirm.h"
 #include "ui_format.h"
 #include "ui_menu.h"
@@ -21,6 +22,7 @@ static Window *s_main_window;
 static Layer *s_canvas_layer;
 
 static StorageStore s_storage;
+static SyncManager s_sync;
 static ActiveMatchLog s_match_log;
 static DerivedMatchState s_match_state;
 static InputGuard s_input_guard;
@@ -216,6 +218,7 @@ static void archive_current_match(bool drop_oldest, const char *footer_text) {
           (unsigned)storage_queue_count(&s_storage),
           (int)drop_oldest);
   start_fresh_match(footer_text);
+  sync_flush(&s_sync);
 }
 
 static void on_save_and_new_match(void) {
@@ -248,10 +251,16 @@ static void on_settings_changed(void) {
   request_redraw();
 }
 
+static void on_sync_state_changed(uint8_t pending_count, SyncState state, void *ctx) {
+  (void)ctx;
+  request_redraw();
+  ui_menu_notify_sync_updated(state == SYNC_IN_FLIGHT, pending_count);
+}
+
 static void on_sync_now(void) {
-  /* Hook for AppMessage sync trigger (#5) */
   APP_LOG(APP_LOG_LEVEL_INFO, "sync_now requested pending=%u",
           (unsigned)get_pending_sync_count());
+  sync_flush(&s_sync);
 }
 
 static void handle_point_gesture(ButtonGesture gesture) {
@@ -696,9 +705,13 @@ static void init(void) {
   if (restored_active && s_match_state.is_complete) {
     ui_summary_push(&s_app_ctx, true);
   }
+
+  sync_pebble_init(&s_sync, &s_storage, on_sync_state_changed, NULL);
+  sync_flush(&s_sync);
 }
 
 static void deinit(void) {
+  sync_pebble_deinit();
   if (s_main_window) {
     window_destroy(s_main_window);
     s_main_window = NULL;

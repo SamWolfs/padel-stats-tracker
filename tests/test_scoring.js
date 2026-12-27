@@ -93,8 +93,117 @@ for (const vector of vectors) {
       history: unpacked
     });
     assertMatchesExpected(log, replayed, vector.expected);
+
+    // Detailed replay must stay 100% identical to core replay + conserve all per-set stats
+    const detailed = scoring.replayDetailed({
+      format: log.format,
+      deuce_rule: log.deuce_rule,
+      history: unpacked
+    });
+    assertMatchesExpected(log, detailed.state, vector.expected);
+    const sumStats = [0, 0, 0, 0, 0, 0];
+    let sumPoints = 0;
+    for (const s of detailed.sets) {
+      sumPoints += s.total_points;
+      for (let i = 0; i < scoring.PointOutcome.COUNT; i += 1) {
+        sumStats[i] += s.stats[i];
+      }
+    }
+    assert.deepEqual(sumStats, detailed.state.stats, 'per-set stats sum matches overall stats');
+    assert.equal(sumPoints, detailed.total_points, 'per-set points sum matches total_points');
   });
 }
+
+test('replayDetailed captures per-set breakdowns and game/point progression accurately', () => {
+  const O = scoring.PointOutcome;
+  // Set 1: Our Team wins 6-0 using Me W (24 pts), then Set 2: 1 Advantage game (deuce -> Ad-In -> deuce -> Ad-Out -> Game to Opponents)
+  const history = [];
+  for (let i = 0; i < 24; i += 1) {
+    history.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+  }
+  // Set 2, Game 1 (Advantage): 15-0, 30-0, 40-0, 40-15, 40-30, 40-40, Ad-In, 40-40, Ad-Out, Game (Opp)
+  history.push(
+    O.ME_WINNER,       // 15-0
+    O.PARTNER_WINNER,  // 30-0
+    O.OPP_UE,          // 40-0
+    O.ME_UE,           // 40-15
+    O.PARTNER_UE,      // 40-30
+    O.OPP_WINNER,      // 40-40
+    O.ME_WINNER,       // Ad-In
+    O.ME_UE,           // 40-40
+    O.OPP_WINNER,      // Ad-Out
+    O.PARTNER_UE       // Game -> 0-1
+  );
+
+  const detailed = scoring.replayDetailed({
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuce_rule: scoring.DeuceRule.ADVANTAGE,
+    history
+  });
+
+  assert.equal(detailed.sets.length, 2);
+  // Set 1: 6-0, 12 Me W, 12 Partner W, Net +24
+  assert.equal(detailed.sets[0].set_number, 1);
+  assert.equal(detailed.sets[0].my_games, 6);
+  assert.equal(detailed.sets[0].opp_games, 0);
+  assert.equal(detailed.sets[0].is_complete, true);
+  assert.equal(detailed.sets[0].stats[O.ME_WINNER], 12);
+  assert.equal(detailed.sets[0].stats[O.PARTNER_WINNER], 12);
+  assert.equal(detailed.sets[0].net_diff.me, 12);
+  assert.equal(detailed.sets[0].net_diff.partner, 12);
+  assert.equal(detailed.sets[0].net_diff.team, 24);
+  assert.equal(detailed.sets[0].games.length, 6);
+
+  // Set 2: 0-1, 1 game with 10 points showing Ad-In / Ad-Out progression
+  assert.equal(detailed.sets[1].set_number, 2);
+  assert.equal(detailed.sets[1].my_games, 0);
+  assert.equal(detailed.sets[1].opp_games, 1);
+  assert.equal(detailed.sets[1].is_complete, false);
+  assert.equal(detailed.sets[1].net_diff.me, 0);      // 2 Me W - 2 Me UE
+  assert.equal(detailed.sets[1].net_diff.partner, -1); // 1 Ptr W - 2 Ptr UE
+  assert.equal(detailed.sets[1].net_diff.team, -1);
+  assert.equal(detailed.sets[1].games.length, 1);
+  const g = detailed.sets[1].games[0];
+  assert.equal(g.winner, 'opponents');
+  assert.equal(g.my_games_after, 0);
+  assert.equal(g.opp_games_after, 1);
+  assert.deepEqual(
+    g.points.map((p) => p.score_after),
+    ['15-0', '30-0', '40-0', '40-15', '40-30', '40-40', 'Ad-In', '40-40', 'Ad-Out', 'Game']
+  );
+});
+
+test('replayDetailed labels Tiebreak and Super-Tiebreak progression cleanly', () => {
+  const O = scoring.PointOutcome;
+  // Format SUPER_TIEBREAK: Set 1 6-0 Us (24 pts), Set 2 0-6 Opp (24 pts), Set 3 STB 10-8 Us (18 pts)
+  const history = [];
+  for (let i = 0; i < 24; i += 1) history.push(O.ME_WINNER);
+  for (let i = 0; i < 24; i += 1) history.push(O.OPP_WINNER);
+  // 8 alternating pairs -> 8-8, then 2 winners -> 10-8
+  for (let i = 0; i < 8; i += 1) {
+    history.push(O.PARTNER_WINNER);
+    history.push(O.ME_UE);
+  }
+  history.push(O.ME_WINNER, O.ME_WINNER);
+
+  const detailed = scoring.replayDetailed({
+    format: scoring.MatchFormat.SUPER_TIEBREAK,
+    deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+    history
+  });
+
+  assert.equal(detailed.state.is_complete, true);
+  assert.equal(detailed.state.our_team_won, true);
+  assert.equal(detailed.sets.length, 3);
+  assert.equal(detailed.sets[2].is_super_tiebreak, true);
+  assert.equal(detailed.sets[2].my_games, 10);
+  assert.equal(detailed.sets[2].opp_games, 8);
+  assert.equal(detailed.sets[2].games.length, 1);
+  assert.equal(detailed.sets[2].games[0].is_super_tiebreak, true);
+  assert.equal(detailed.sets[2].games[0].points[0].score_after, 'STB 1-0');
+  assert.equal(detailed.sets[2].games[0].points[16].score_after, 'STB 9-8');
+  assert.equal(detailed.sets[2].games[0].points[17].score_after, 'STB 10-8');
+});
 
 test('rule locking applies at 0-0 and locks once points are logged', () => {
   const log = scoring.createMatchLog(

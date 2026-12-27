@@ -1,0 +1,247 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const scoring = require('../src/pkjs/scoring');
+const matchStoreMod = require('../src/pkjs/match_store');
+const syncHandlerMod = require('../src/pkjs/sync_handler');
+
+function createMockStorage(initial) {
+  const map = new Map(Object.entries(initial || {}));
+  return {
+    getItem(key) {
+      return map.has(String(key)) ? map.get(String(key)) : null;
+    },
+    setItem(key, value) {
+      map.set(String(key), String(value));
+    },
+    removeItem(key) {
+      map.delete(String(key));
+    },
+    clear() {
+      map.clear();
+    },
+    get length() {
+      return map.size;
+    }
+  };
+}
+
+function createMockPebble() {
+  const sentAppMessages = [];
+  const sentConfigMessages = [];
+  return {
+    sentAppMessages,
+    sentConfigMessages,
+    sendAppMessage(dict, onSuccess) {
+      sentAppMessages.push(dict);
+      if (typeof onSuccess === 'function') {
+        onSuccess({ data: { transactionId: sentAppMessages.length } });
+      }
+    },
+    sendConfigMessage(msg) {
+      sentConfigMessages.push(msg);
+    }
+  };
+}
+
+function makeWatchPayload({ matchId, startTs, endTs, format, deuceRule, status, history }) {
+  return {
+    MATCH_ID: matchId,
+    START_TS: startTs,
+    END_TS: endTs,
+    MATCH_FORMAT: format,
+    DEUCE_RULE: deuceRule,
+    MATCH_STATUS: status,
+    HISTORY_LEN: history.length,
+    PACKED_HISTORY: scoring.packHistory(history)
+  };
+}
+
+test('incoming AppMessage persists MatchRecord, ACKs match_id, and notifies config page', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  const history = [O.ME_WINNER, O.PARTNER_WINNER, O.OPP_UE, O.ME_WINNER];
+  const payload = makeWatchPayload({
+    matchId: 1700001001,
+    startTs: 1700000500,
+    endTs: 1700001000,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history
+  });
+
+  const result = handler.handleAppMessage(payload);
+  assert.equal(result.accepted, true);
+  assert.equal(result.duplicate, false);
+
+  // Persisted cleanly across store reload
+  const reloadedStore = matchStoreMod.createMatchStore(storage);
+  assert.equal(reloadedStore.count(), 1);
+  const saved = reloadedStore.getMatch(1700001001);
+  assert.ok(saved);
+  assert.equal(saved.match_id, 1700001001);
+  assert.equal(saved.history_len, 4);
+  assert.deepEqual(scoring.unpackHistory(saved.packed_history, saved.history_len), history);
+
+  // Explicit match_id ACK sent back to watch
+  assert.equal(pebble.sentAppMessages.length, 1);
+  assert.deepEqual(pebble.sentAppMessages[0], { ACK_MATCH_ID: 1700001001 });
+
+  // Live notification pushed to config page
+  assert.equal(pebble.sentConfigMessages.length, 1);
+  assert.equal(pebble.sentConfigMessages[0].type, 'matches_updated');
+  assert.equal(pebble.sentConfigMessages[0].match_id, 1700001001);
+});
+
+test('duplicate match_id retry deduplicates idempotently while still sending ACK', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  const payload = makeWatchPayload({
+    matchId: 42001,
+    startTs: 1700010000,
+    endTs: 1700011800,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER, O.ME_UE, O.PARTNER_WINNER]
+  });
+
+  const first = handler.handleAppMessage(payload);
+  assert.equal(first.accepted, true);
+  assert.equal(first.duplicate, false);
+
+  // Simulate pre-existing companion metadata on the stored record (for #6 compatibility)
+  const raw = JSON.parse(storage.getItem(matchStoreMod.STORAGE_KEY));
+  raw.matches[0].partner = 'Alex';
+  storage.setItem(matchStoreMod.STORAGE_KEY, JSON.stringify(raw));
+
+  const store2 = matchStoreMod.createMatchStore(storage);
+  const handler2 = syncHandlerMod.createSyncHandler({ pebble, store: store2 });
+
+  // Watch retries the exact same match_id because the first ACK was lost over BLE
+  const retry = handler2.handleAppMessage(payload);
+  assert.equal(retry.accepted, true);
+  assert.equal(retry.duplicate, true);
+  assert.equal(store2.count(), 1);
+  assert.equal(store2.getMatch(42001).partner, 'Alex');
+
+  // ACK MUST still be sent on duplicate so the watch can drop the record from flash
+  assert.equal(pebble.sentAppMessages.length, 2);
+  assert.deepEqual(pebble.sentAppMessages[1], { ACK_MATCH_ID: 42001 });
+  // No spurious live config update push on duplicate retry
+  assert.equal(pebble.sentConfigMessages.length, 1);
+});
+
+test('malformed incoming AppMessage is rejected without persisting or ACKing', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  // Missing packed bytes / invalid match_id / invalid outcome nibble
+  const bad1 = handler.handleAppMessage({ MATCH_ID: 0, HISTORY_LEN: 2, PACKED_HISTORY: [0] });
+  assert.equal(bad1.accepted, false);
+
+  const bad2 = handler.handleAppMessage({
+    MATCH_ID: 123,
+    START_TS: 1700000000,
+    END_TS: 1700000100,
+    MATCH_FORMAT: 0,
+    DEUCE_RULE: 0,
+    MATCH_STATUS: 1,
+    HISTORY_LEN: 2,
+    PACKED_HISTORY: [0x99] // nibble 9 >= OUTCOME_COUNT (6)
+  });
+  assert.equal(bad2.accepted, false);
+
+  assert.equal(store.count(), 0);
+  assert.equal(pebble.sentAppMessages.length, 0);
+});
+
+test('configmessage serves chronological Match History and detailed Match Detail replay', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  // Match 1 (older): Completed 6-0, 6-0 win
+  const completedHistory = [];
+  for (let i = 0; i < 48; i += 1) {
+    completedHistory.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+  }
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 100,
+    startTs: 1700000000,
+    endTs: 1700003600,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED,
+    history: completedHistory
+  }));
+
+  // Match 2 (newer): Open-Ended match 1-0 games + 15-15
+  const openHistory = [O.ME_WINNER, O.PARTNER_WINNER, O.OPP_UE, O.ME_WINNER, O.PARTNER_WINNER, O.ME_UE];
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 200,
+    startTs: 1700050000,
+    endTs: 1700051200,
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history: openHistory
+  }));
+
+  let historyReply = null;
+  handler.handleConfigMessage({ type: 'get_matches' }, (r) => { historyReply = r; });
+  assert.equal(historyReply.ok, true);
+  assert.equal(historyReply.matches.length, 2);
+  // Chronological newest-first
+  assert.equal(historyReply.matches[0].match_id, 200);
+  assert.equal(historyReply.matches[0].status, scoring.MatchStatus.OPEN_ENDED);
+  assert.deepEqual(historyReply.matches[0].sets, [{ my_games: 1, opp_games: 0, is_super_tiebreak: false }]);
+  assert.equal(historyReply.matches[1].match_id, 100);
+  assert.equal(historyReply.matches[1].status, scoring.MatchStatus.COMPLETED);
+  assert.equal(historyReply.matches[1].our_team_won, true);
+  assert.deepEqual(historyReply.matches[1].sets, [
+    { my_games: 6, opp_games: 0, is_super_tiebreak: false },
+    { my_games: 6, opp_games: 0, is_super_tiebreak: false }
+  ]);
+
+  let detailReply = null;
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 100 }, (r) => { detailReply = r; });
+  assert.equal(detailReply.ok, true);
+  assert.equal(detailReply.match.match_id, 100);
+  assert.equal(detailReply.detail.sets.length, 2);
+  assert.equal(detailReply.detail.sets[0].my_games, 6);
+  assert.equal(detailReply.detail.sets[0].stats[O.ME_WINNER], 12);
+  assert.equal(detailReply.detail.net_diff.team, 48);
+  assert.equal(detailReply.detail.sets[0].games.length, 6);
+
+  let missingReply = null;
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 999 }, (r) => { missingReply = r; });
+  assert.equal(missingReply.ok, false);
+});
+
+test('start notifies watch with PKJS_READY and corrupt localStorage recovers cleanly', () => {
+  const storage = createMockStorage({ [matchStoreMod.STORAGE_KEY]: '{not valid json' });
+  const store = matchStoreMod.createMatchStore(storage);
+  assert.equal(store.count(), 0);
+
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+  handler.start();
+  assert.equal(pebble.sentAppMessages.length, 1);
+  assert.deepEqual(pebble.sentAppMessages[0], { PKJS_READY: 1 });
+});

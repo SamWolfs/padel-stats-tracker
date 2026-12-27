@@ -1,0 +1,195 @@
+/*
+ * Persistent MatchRecord archive backed by localStorage (ES2015 CommonJS).
+ * Deduplicates synced matches idempotently on match_id and preserves
+ * companion-edited metadata fields (partner, opponents, court, notes).
+ */
+var scoring = require('./scoring');
+
+var STORAGE_KEY = 'padel_stats_matches_v1';
+var SCHEMA_VERSION = 1;
+
+function isIntegerInRange(v, min, max) {
+  return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= min && v <= max;
+}
+
+function validateMatchRecord(rec) {
+  if (!rec || typeof rec !== 'object') {
+    return false;
+  }
+  if (!isIntegerInRange(rec.match_id, 1, 0x7FFFFFFF)) {
+    return false;
+  }
+  if (!isIntegerInRange(rec.start_timestamp, 0, 0xFFFFFFFF)) {
+    return false;
+  }
+  if (!isIntegerInRange(rec.end_timestamp, 0, 0xFFFFFFFF)) {
+    return false;
+  }
+  if (!isIntegerInRange(rec.format, scoring.MatchFormat.BEST_OF_3, scoring.MatchFormat.OPEN_ENDED)) {
+    return false;
+  }
+  if (!isIntegerInRange(rec.deuce_rule, scoring.DeuceRule.GOLDEN_POINT, scoring.DeuceRule.ADVANTAGE)) {
+    return false;
+  }
+  if (!isIntegerInRange(rec.status, scoring.MatchStatus.COMPLETED, scoring.MatchStatus.OPEN_ENDED)) {
+    return false;
+  }
+  if (!isIntegerInRange(rec.history_len, 1, scoring.MAX_HISTORY)) {
+    return false;
+  }
+  if (!Array.isArray(rec.packed_history)) {
+    return false;
+  }
+  var expectedBytes = Math.ceil(rec.history_len / 2);
+  if (rec.packed_history.length < expectedBytes) {
+    return false;
+  }
+  var i;
+  for (i = 0; i < expectedBytes; i += 1) {
+    if (!isIntegerInRange(rec.packed_history[i], 0, 255)) {
+      return false;
+    }
+  }
+  var unpacked = scoring.unpackHistory(rec.packed_history, rec.history_len);
+  for (i = 0; i < unpacked.length; i += 1) {
+    if (unpacked[i] < 0 || unpacked[i] >= scoring.PointOutcome.COUNT) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function cloneRecord(rec) {
+  return {
+    match_id: rec.match_id,
+    start_timestamp: rec.start_timestamp,
+    end_timestamp: rec.end_timestamp,
+    format: rec.format,
+    deuce_rule: rec.deuce_rule,
+    status: rec.status,
+    history_len: rec.history_len,
+    packed_history: rec.packed_history.slice(0, Math.ceil(rec.history_len / 2)),
+    partner: typeof rec.partner === 'string' ? rec.partner : '',
+    opponents: typeof rec.opponents === 'string' ? rec.opponents : '',
+    court: typeof rec.court === 'string' ? rec.court : '',
+    notes: typeof rec.notes === 'string' ? rec.notes : ''
+  };
+}
+
+function compareMatchesNewestFirst(a, b) {
+  var ta = a.end_timestamp || a.start_timestamp || 0;
+  var tb = b.end_timestamp || b.start_timestamp || 0;
+  if (tb !== ta) {
+    return tb - ta;
+  }
+  if (b.start_timestamp !== a.start_timestamp) {
+    return b.start_timestamp - a.start_timestamp;
+  }
+  return b.match_id - a.match_id;
+}
+
+function createMatchStore(storage) {
+  var storeBackend = storage;
+  var matches = [];
+
+  function load() {
+    matches = [];
+    if (!storeBackend || typeof storeBackend.getItem !== 'function') {
+      return;
+    }
+    var raw = null;
+    try {
+      raw = storeBackend.getItem(STORAGE_KEY);
+    } catch (e) {
+      return;
+    }
+    if (!raw) {
+      return;
+    }
+    try {
+      var parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.matches)) {
+        var i;
+        for (i = 0; i < parsed.matches.length; i += 1) {
+          if (validateMatchRecord(parsed.matches[i])) {
+            matches.push(cloneRecord(parsed.matches[i]));
+          }
+        }
+        matches.sort(compareMatchesNewestFirst);
+      }
+    } catch (e2) {
+      matches = [];
+    }
+  }
+
+  function save() {
+    if (!storeBackend || typeof storeBackend.setItem !== 'function') {
+      return;
+    }
+    var payload = JSON.stringify({
+      version: SCHEMA_VERSION,
+      matches: matches
+    });
+    storeBackend.setItem(STORAGE_KEY, payload);
+  }
+
+  function findIndexById(matchId) {
+    var i;
+    for (i = 0; i < matches.length; i += 1) {
+      if (matches[i].match_id === matchId) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function listMatches() {
+    var out = [];
+    var i;
+    for (i = 0; i < matches.length; i += 1) {
+      out.push(cloneRecord(matches[i]));
+    }
+    return out;
+  }
+
+  function getMatch(matchId) {
+    var idx = findIndexById(matchId);
+    return idx >= 0 ? cloneRecord(matches[idx]) : null;
+  }
+
+  function upsertSyncedMatch(record) {
+    if (!validateMatchRecord(record)) {
+      return { saved: false, duplicate: false, record: null };
+    }
+    var existingIdx = findIndexById(record.match_id);
+    if (existingIdx >= 0) {
+      return { saved: true, duplicate: true, record: cloneRecord(matches[existingIdx]) };
+    }
+    var normalized = cloneRecord(record);
+    matches.push(normalized);
+    matches.sort(compareMatchesNewestFirst);
+    save();
+    return { saved: true, duplicate: false, record: cloneRecord(normalized) };
+  }
+
+  function count() {
+    return matches.length;
+  }
+
+  load();
+
+  return {
+    listMatches: listMatches,
+    getMatch: getMatch,
+    upsertSyncedMatch: upsertSyncedMatch,
+    count: count,
+    reload: load
+  };
+}
+
+module.exports = {
+  STORAGE_KEY: STORAGE_KEY,
+  SCHEMA_VERSION: SCHEMA_VERSION,
+  validateMatchRecord: validateMatchRecord,
+  createMatchStore: createMatchStore
+};
