@@ -4,6 +4,7 @@
 var scoring = require('./scoring');
 var aggregateStats = require('./aggregate_stats');
 var backup = require('./backup');
+var settingsStoreMod = require('./settings_store');
 
 function getPayloadValue(payload, name, numericKey) {
   if (Object.prototype.hasOwnProperty.call(payload, name)) {
@@ -64,22 +65,8 @@ function buildDetailForRecord(rec) {
 function createSyncHandler(options) {
   var pebble = options.pebble;
   var store = options.store;
+  var settingsStore = options.settingsStore || null;
   var messageKeys = options.messageKeys || {};
-
-  function sendAck(matchId) {
-    if (!pebble || typeof pebble.sendAppMessage !== 'function') {
-      return;
-    }
-    pebble.sendAppMessage(
-      { ACK_MATCH_ID: matchId },
-      function () {
-        console.log('Padel Stats PKJS: ACK sent for match_id=' + matchId);
-      },
-      function () {
-        console.log('Padel Stats PKJS: ACK send failed for match_id=' + matchId);
-      }
-    );
-  }
 
   function notifyConfigPage(msg) {
     if (pebble && typeof pebble.sendConfigMessage === 'function') {
@@ -91,6 +78,57 @@ function createSyncHandler(options) {
     }
   }
 
+  function pushSettingsToWatch(onDone) {
+    if (!settingsStore) {
+      if (typeof onDone === 'function') onDone(false);
+      return;
+    }
+    if (!pebble || typeof pebble.sendAppMessage !== 'function') {
+      if (typeof onDone === 'function') onDone(false);
+      return;
+    }
+    var payload = settingsStoreMod.toAppMessagePayload(settingsStore.getSettings());
+    pebble.sendAppMessage(
+      payload,
+      function () {
+        settingsStore.markPushed();
+        console.log('Padel Stats PKJS: settings pushed to watch');
+        notifyConfigPage({
+          type: 'settings_updated',
+          settings: settingsStore.getSettings(),
+          pending_push: false
+        });
+        if (typeof onDone === 'function') onDone(true);
+      },
+      function () {
+        console.log('Padel Stats PKJS: settings push deferred (watch disconnected)');
+        if (typeof onDone === 'function') onDone(false);
+      }
+    );
+  }
+
+  function pushPendingSettingsIfNeeded() {
+    if (settingsStore && settingsStore.hasPendingPush()) {
+      pushSettingsToWatch();
+    }
+  }
+
+  function sendAck(matchId) {
+    if (!pebble || typeof pebble.sendAppMessage !== 'function') {
+      return;
+    }
+    pebble.sendAppMessage(
+      { ACK_MATCH_ID: matchId },
+      function () {
+        console.log('Padel Stats PKJS: ACK sent for match_id=' + matchId);
+        pushPendingSettingsIfNeeded();
+      },
+      function () {
+        console.log('Padel Stats PKJS: ACK send failed for match_id=' + matchId);
+      }
+    );
+  }
+
   function start() {
     if (!pebble || typeof pebble.sendAppMessage !== 'function') {
       return;
@@ -99,6 +137,7 @@ function createSyncHandler(options) {
       { PKJS_READY: 1 },
       function () {
         console.log('Padel Stats PKJS: notified watch ready');
+        pushPendingSettingsIfNeeded();
       },
       function () {
         console.log('Padel Stats PKJS: watch not ready for PKJS_READY ping');
@@ -109,6 +148,11 @@ function createSyncHandler(options) {
   function handleAppMessage(payload) {
     if (!payload || typeof payload !== 'object') {
       return { accepted: false, duplicate: false };
+    }
+    var watchReady = getPayloadValue(payload, 'WATCH_READY', messageKeys.WATCH_READY);
+    if (watchReady !== undefined) {
+      pushPendingSettingsIfNeeded();
+      return { accepted: false, duplicate: false, watch_ready: true };
     }
     var matchId = getPayloadValue(payload, 'MATCH_ID', messageKeys.MATCH_ID);
     if (matchId === undefined) {
@@ -264,6 +308,57 @@ function createSyncHandler(options) {
         imported: mergeRes.imported,
         skipped: mergeRes.skipped + parsedBackup.duplicate_in_file,
         total: mergeRes.total
+      });
+      return;
+    }
+
+    if (type === 'get_settings') {
+      if (!settingsStore) {
+        respond({ ok: false, error: 'Settings store unavailable' });
+        return;
+      }
+      respond({
+        ok: true,
+        settings: settingsStore.getSettings(),
+        pending_push: settingsStore.hasPendingPush()
+      });
+      return;
+    }
+
+    if (type === 'save_settings') {
+      if (!settingsStore) {
+        respond({ ok: false, error: 'Settings store unavailable' });
+        return;
+      }
+      var updated = settingsStore.updateSettings(msg.settings);
+      if (!updated.ok) {
+        respond({ ok: false, error: updated.error });
+        return;
+      }
+      pushSettingsToWatch(function (pushed) {
+        respond({
+          ok: true,
+          settings: settingsStore.getSettings(),
+          pushed: pushed,
+          pending_push: settingsStore.hasPendingPush()
+        });
+      });
+      return;
+    }
+
+    if (type === 'reset_settings') {
+      if (!settingsStore) {
+        respond({ ok: false, error: 'Settings store unavailable' });
+        return;
+      }
+      settingsStore.resetToDefaults();
+      pushSettingsToWatch(function (pushed) {
+        respond({
+          ok: true,
+          settings: settingsStore.getSettings(),
+          pushed: pushed,
+          pending_push: settingsStore.hasPendingPush()
+        });
       });
       return;
     }

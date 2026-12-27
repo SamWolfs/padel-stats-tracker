@@ -659,6 +659,130 @@
     [hidden] {
       display: none !important;
     }
+
+    /* Watch Settings panel */
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .field-group:last-child {
+      margin-bottom: 0;
+    }
+
+    .field-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .field-hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin: 4px 0 0;
+    }
+
+    .select-input {
+      width: 100%;
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    .select-input.has-error {
+      border-color: var(--loss);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .toggle-row input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      accent-color: var(--win);
+      cursor: pointer;
+    }
+
+    .mapping-group-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 12px 0 8px;
+    }
+
+    .mapping-group-label:first-child {
+      margin-top: 0;
+    }
+
+    .mapping-row {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .mapping-gesture {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .notice-box {
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      margin-top: 10px;
+    }
+
+    .notice-error {
+      background: var(--loss-bg);
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      color: var(--loss);
+      font-weight: 600;
+    }
+
+    .notice-warn {
+      background: var(--warn-bg);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: var(--warn);
+    }
+
+    .settings-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .settings-actions .btn {
+      flex: 1;
+      min-width: 140px;
+      padding: 11px 14px;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .sync-status-line {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
   </style>
 </head>
 <body>
@@ -679,6 +803,7 @@
     <nav id="app-tabs" class="app-tabs" role="tablist" aria-label="Companion Views">
       <button type="button" id="tab-history" class="tab-btn is-active" data-tab="history" role="tab" aria-selected="true">Match History</button>
       <button type="button" id="tab-stats" class="tab-btn" data-tab="stats" role="tab" aria-selected="false">Aggregate Stats</button>
+      <button type="button" id="tab-settings" class="tab-btn" data-tab="settings" role="tab" aria-selected="false">Watch Settings</button>
       <button type="button" id="tab-backup" class="tab-btn" data-tab="backup" role="tab" aria-selected="false">Backup &amp; Restore</button>
     </nav>
 
@@ -804,6 +929,124 @@
         </div>
       </div>
     </section>
+
+    <section id="view-settings" hidden>
+      <h2 class="section-title">Default Match Rules</h2>
+      <div class="card">
+        <div class="field-group">
+          <label class="field-label" for="cfg-format">Default Match Format</label>
+          <select id="cfg-format" class="select-input">
+            <option value="0">Best of 3</option>
+            <option value="1">Best of 3 (Super-Tiebreak)</option>
+            <option value="2">Open-Ended</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="cfg-deuce">Default Deuce Rule</label>
+          <select id="cfg-deuce" class="select-input">
+            <option value="0">Golden Point</option>
+            <option value="1">Advantage</option>
+          </select>
+          <p class="field-hint">Applies immediately at 0-0, or on the next Match if points have already been logged.</p>
+        </div>
+      </div>
+
+      <h2 class="section-title">Haptics</h2>
+      <div class="card">
+        <label class="toggle-row" for="cfg-haptics">
+          <span>
+            <span class="field-label">Enable Watch Haptics</span>
+            <span class="field-hint" style="display:block;">Patterns stay bound to the Point Outcome. Turning Off immediately silences all watch vibrations.</span>
+          </span>
+          <input type="checkbox" id="cfg-haptics" checked>
+        </label>
+      </div>
+
+      <h2 class="section-title">Button Mapping</h2>
+      <div class="card">
+        <div class="mapping-group-label">UP Button Gestures</div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-0">UP Single</label>
+          <select id="cfg-map-0" class="select-input">
+            <option value="0">Me Winner (+ Won)</option>
+            <option value="1">Partner Winner (+ Won)</option>
+            <option value="2">Opponents Unforced Error (+ Won)</option>
+            <option value="3">Me Unforced Error (- Lost)</option>
+            <option value="4">Partner Unforced Error (- Lost)</option>
+            <option value="5">Opponents Winner (- Lost)</option>
+          </select>
+        </div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-1">UP Double</label>
+          <select id="cfg-map-1" class="select-input">
+            <option value="0">Me Winner (+ Won)</option>
+            <option value="1">Partner Winner (+ Won)</option>
+            <option value="2">Opponents Unforced Error (+ Won)</option>
+            <option value="3">Me Unforced Error (- Lost)</option>
+            <option value="4">Partner Unforced Error (- Lost)</option>
+            <option value="5">Opponents Winner (- Lost)</option>
+          </select>
+        </div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-2">UP Long</label>
+          <select id="cfg-map-2" class="select-input">
+            <option value="0">Me Winner (+ Won)</option>
+            <option value="1">Partner Winner (+ Won)</option>
+            <option value="2">Opponents Unforced Error (+ Won)</option>
+            <option value="3">Me Unforced Error (- Lost)</option>
+            <option value="4">Partner Unforced Error (- Lost)</option>
+            <option value="5">Opponents Winner (- Lost)</option>
+          </select>
+        </div>
+
+        <div class="mapping-group-label">DOWN Button Gestures</div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-3">DOWN Single</label>
+          <select id="cfg-map-3" class="select-input">
+            <option value="0">Me Winner (+ Won)</option>
+            <option value="1">Partner Winner (+ Won)</option>
+            <option value="2">Opponents Unforced Error (+ Won)</option>
+            <option value="3">Me Unforced Error (- Lost)</option>
+            <option value="4">Partner Unforced Error (- Lost)</option>
+            <option value="5">Opponents Winner (- Lost)</option>
+          </select>
+        </div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-4">DOWN Double</label>
+          <select id="cfg-map-4" class="select-input">
+            <option value="0">Me Winner (+ Won)</option>
+            <option value="1">Partner Winner (+ Won)</option>
+            <option value="2">Opponents Unforced Error (+ Won)</option>
+            <option value="3">Me Unforced Error (- Lost)</option>
+            <option value="4">Partner Unforced Error (- Lost)</option>
+            <option value="5">Opponents Winner (- Lost)</option>
+          </select>
+        </div>
+        <div class="mapping-row">
+          <label class="mapping-gesture" for="cfg-map-5">DOWN Long</label>
+          <select id="cfg-map-5" class="select-input">
+            <option value="0">Me Winner (+ Won)</option>
+            <option value="1">Partner Winner (+ Won)</option>
+            <option value="2">Opponents Unforced Error (+ Won)</option>
+            <option value="3">Me Unforced Error (- Lost)</option>
+            <option value="4">Partner Unforced Error (- Lost)</option>
+            <option value="5">Opponents Winner (- Lost)</option>
+          </select>
+        </div>
+
+        <p class="field-hint">SELECT (Single: Undo, Long: Match Menu) and BACK (Double: Exit) remain fixed system controls.</p>
+        <div id="cfg-polarity-note" class="notice-box notice-warn" hidden>
+          Cross-polarity Button Mapping active: watch column headers simplify to + WON and - LOST (dropping UP/DN hints).
+        </div>
+        <div id="cfg-validation-error" class="notice-box notice-error" hidden></div>
+
+        <div class="settings-actions">
+          <button type="button" id="btn-save-settings" class="btn btn-primary">Save &amp; Sync to Watch</button>
+          <button type="button" id="btn-reset-settings" class="btn">Reset to Defaults</button>
+        </div>
+        <div id="cfg-sync-status" class="sync-status-line"></div>
+      </div>
+    </section>
   </main>
 
   <script>
@@ -850,6 +1093,12 @@
       var TABS = [
         { id: 'history', tabElId: 'tab-history', viewElId: 'view-history', onEnter: function () { return refreshHistory(); } },
         { id: 'stats', tabElId: 'tab-stats', viewElId: 'view-stats', onEnter: function () { return refreshAggregateStats(); } },
+        { id: 'settings', tabElId: 'tab-settings', viewElId: 'view-settings', onEnter: function () {
+          if (global.PadelCompanion && typeof global.PadelCompanion.loadSettings === 'function') {
+            return global.PadelCompanion.loadSettings();
+          }
+          return Promise.resolve(null);
+        } },
         { id: 'backup', tabElId: 'tab-backup', viewElId: 'view-backup', onEnter: function () { return refreshBackupView(); } }
       ];
 
@@ -1698,6 +1947,10 @@
               openMatchDetail(state.activeMatchId);
             } else if (state.activeTab === 'stats') {
               refreshAggregateStats();
+            } else if (state.activeTab === 'settings') {
+              if (global.PadelCompanion && typeof global.PadelCompanion.loadSettings === 'function') {
+                global.PadelCompanion.loadSettings();
+              }
             } else if (state.activeTab === 'backup') {
               refreshHistory();
             } else {
@@ -1898,6 +2151,264 @@
         document.addEventListener('DOMContentLoaded', initBridge);
       } else {
         initBridge();
+      }
+    })(window);
+  </script>
+
+  <script>
+    (function (global) {
+      'use strict';
+
+      var OUTCOME_LABELS = [
+        'Me Winner',
+        'Partner Winner',
+        'Opponents Unforced Error',
+        'Me Unforced Error',
+        'Partner Unforced Error',
+        'Opponents Winner'
+      ];
+
+      var settingsState = {
+        loaded: false,
+        settings: {
+          default_format: 0,
+          default_deuce_rule: 0,
+          haptics_enabled: true,
+          button_map: [0, 1, 2, 3, 4, 5]
+        },
+        pendingPush: false
+      };
+
+      function sendToPkjs(payload) {
+        if (!global.Pebble || typeof global.Pebble.sendMessage !== 'function') {
+          return Promise.resolve({ ok: false, error: 'Pebble bridge unavailable' });
+        }
+        return global.Pebble.sendMessage('pkjs', payload);
+      }
+
+      function setSyncStatus(text) {
+        var el = document.getElementById('cfg-sync-status');
+        if (el) el.textContent = text;
+      }
+
+      function readButtonMapFromForm() {
+        var map = [];
+        for (var i = 0; i < 6; i += 1) {
+          var sel = document.getElementById('cfg-map-' + i);
+          map.push(sel ? Number(sel.value) : i);
+        }
+        return map;
+      }
+
+      function mappingCrossesPolarity(map) {
+        for (var i = 0; i < 3; i += 1) {
+          if (map[i] >= 3) return true;
+        }
+        for (var j = 3; j < 6; j += 1) {
+          if (map[j] < 3) return true;
+        }
+        return false;
+      }
+
+      function validateSettingsForm() {
+        var map = readButtonMapFromForm();
+        var counts = [0, 0, 0, 0, 0, 0];
+        for (var i = 0; i < 6; i += 1) {
+          var v = map[i];
+          if (!Number.isInteger(v) || v < 0 || v > 5) {
+            return { valid: false, error: 'Invalid Point Outcome selected.', map: map };
+          }
+          counts[v] += 1;
+        }
+
+        var duplicates = [];
+        var missing = [];
+        for (var o = 0; o < 6; o += 1) {
+          if (counts[o] > 1) duplicates.push(OUTCOME_LABELS[o]);
+          if (counts[o] === 0) missing.push(OUTCOME_LABELS[o]);
+        }
+
+        var errEl = document.getElementById('cfg-validation-error');
+        var polEl = document.getElementById('cfg-polarity-note');
+        var saveBtn = document.getElementById('btn-save-settings');
+
+        for (var k = 0; k < 6; k += 1) {
+          var sel = document.getElementById('cfg-map-' + k);
+          if (sel) {
+            sel.classList.toggle('has-error', counts[map[k]] > 1);
+          }
+        }
+
+        if (duplicates.length > 0 || missing.length > 0) {
+          var msg = 'Each Point Outcome must be mapped once. Duplicate: ' +
+            duplicates.join(', ') + ' · Unmapped: ' + missing.join(', ') + '.';
+          if (errEl) {
+            errEl.textContent = msg;
+            errEl.hidden = false;
+          }
+          if (polEl) polEl.hidden = true;
+          if (saveBtn) saveBtn.disabled = true;
+          return { valid: false, error: msg, map: map };
+        }
+
+        if (errEl) {
+          errEl.textContent = '';
+          errEl.hidden = true;
+        }
+        if (polEl) {
+          polEl.hidden = !mappingCrossesPolarity(map);
+        }
+        if (saveBtn) saveBtn.disabled = false;
+        return { valid: true, error: null, map: map };
+      }
+
+      function populateForm(settings, pendingPush) {
+        if (!settings) return;
+        settingsState.settings = {
+          default_format: Number(settings.default_format) || 0,
+          default_deuce_rule: Number(settings.default_deuce_rule) || 0,
+          haptics_enabled: Boolean(settings.haptics_enabled),
+          button_map: Array.isArray(settings.button_map) ? settings.button_map.slice(0, 6) : [0, 1, 2, 3, 4, 5]
+        };
+        settingsState.pendingPush = Boolean(pendingPush);
+
+        var fmtEl = document.getElementById('cfg-format');
+        var deuceEl = document.getElementById('cfg-deuce');
+        var hapEl = document.getElementById('cfg-haptics');
+        if (fmtEl) fmtEl.value = String(settingsState.settings.default_format);
+        if (deuceEl) deuceEl.value = String(settingsState.settings.default_deuce_rule);
+        if (hapEl) hapEl.checked = settingsState.settings.haptics_enabled;
+
+        for (var i = 0; i < 6; i += 1) {
+          var sel = document.getElementById('cfg-map-' + i);
+          if (sel) sel.value = String(settingsState.settings.button_map[i]);
+        }
+
+        validateSettingsForm();
+        if (settingsState.pendingPush) {
+          setSyncStatus('Saved locally — pending sync when watch connects.');
+        } else {
+          setSyncStatus('Synced to watch.');
+        }
+      }
+
+      function loadSettings() {
+        return sendToPkjs({ type: 'get_settings' }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setSyncStatus('Could not load settings.');
+            return reply;
+          }
+          settingsState.loaded = true;
+          populateForm(reply.settings, reply.pending_push);
+          return reply;
+        });
+      }
+
+      function saveSettings() {
+        var check = validateSettingsForm();
+        if (!check.valid) {
+          return Promise.resolve({ ok: false, error: check.error });
+        }
+        var fmtEl = document.getElementById('cfg-format');
+        var deuceEl = document.getElementById('cfg-deuce');
+        var hapEl = document.getElementById('cfg-haptics');
+        var payload = {
+          default_format: fmtEl ? Number(fmtEl.value) : 0,
+          default_deuce_rule: deuceEl ? Number(deuceEl.value) : 0,
+          haptics_enabled: hapEl ? Boolean(hapEl.checked) : true,
+          button_map: check.map
+        };
+        setSyncStatus('Saving & syncing to watch...');
+        return sendToPkjs({ type: 'save_settings', settings: payload }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            var errEl = document.getElementById('cfg-validation-error');
+            if (errEl) {
+              errEl.textContent = (reply && reply.error) ? reply.error : 'Failed to save settings.';
+              errEl.hidden = false;
+            }
+            setSyncStatus('Save failed.');
+            return reply;
+          }
+          populateForm(reply.settings, reply.pending_push);
+          if (reply.pushed) {
+            setSyncStatus('Settings saved & synced to watch.');
+          } else {
+            setSyncStatus('Settings saved — will sync when watch connects.');
+          }
+          return reply;
+        });
+      }
+
+      function resetSettings() {
+        setSyncStatus('Resetting to defaults...');
+        return sendToPkjs({ type: 'reset_settings' }).then(function (reply) {
+          if (!reply || !reply.ok) {
+            setSyncStatus('Reset failed.');
+            return reply;
+          }
+          populateForm(reply.settings, reply.pending_push);
+          if (reply.pushed) {
+            setSyncStatus('Defaults restored & synced to watch.');
+          } else {
+            setSyncStatus('Defaults restored — will sync when watch connects.');
+          }
+          return reply;
+        });
+      }
+
+      function showSettings() {
+        if (global.PadelCompanion && typeof global.PadelCompanion.switchTab === 'function') {
+          return global.PadelCompanion.switchTab('settings');
+        }
+        return loadSettings();
+      }
+
+      function bindSettingsEvents() {
+        for (var i = 0; i < 6; i += 1) {
+          var sel = document.getElementById('cfg-map-' + i);
+          if (sel) {
+            sel.addEventListener('change', function () {
+              validateSettingsForm();
+            });
+          }
+        }
+
+        var saveBtn = document.getElementById('btn-save-settings');
+        if (saveBtn) {
+          saveBtn.addEventListener('click', function () {
+            saveSettings();
+          });
+        }
+
+        var resetBtn = document.getElementById('btn-reset-settings');
+        if (resetBtn) {
+          resetBtn.addEventListener('click', function () {
+            resetSettings();
+          });
+        }
+
+        if (global.Pebble && typeof global.Pebble.addEventListener === 'function') {
+          global.Pebble.addEventListener('message', function (event) {
+            var data = event && event.data ? event.data : null;
+            if (data && data.type === 'settings_updated' && data.settings) {
+              populateForm(data.settings, Boolean(data.pending_push));
+            }
+          });
+        }
+      }
+
+      if (global.PadelCompanion) {
+        global.PadelCompanion.showSettings = showSettings;
+        global.PadelCompanion.loadSettings = loadSettings;
+        global.PadelCompanion.saveSettings = saveSettings;
+        global.PadelCompanion.resetSettings = resetSettings;
+        global.PadelCompanion.validateSettingsForm = validateSettingsForm;
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bindSettingsEvents);
+      } else {
+        bindSettingsEvents();
       }
     })(window);
   </script>

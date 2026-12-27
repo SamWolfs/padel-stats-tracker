@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 
 const scoring = require('../src/pkjs/scoring');
 const matchStoreMod = require('../src/pkjs/match_store');
+const settingsStoreMod = require('../src/pkjs/settings_store');
 const syncHandlerMod = require('../src/pkjs/sync_handler');
 
 const CONFIG_HTML_PATH = path.join(__dirname, '..', 'config.html');
@@ -32,6 +33,8 @@ function createFakeElement(id, tagName) {
     innerHTML: '',
     textContent: '',
     value: '',
+    checked: false,
+    disabled: false,
     hidden: false,
     files: [],
     style: {},
@@ -112,7 +115,8 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
         return Promise.resolve({ ok: false, error: 'Unsupported target' });
       }
       return new Promise((resolve) => {
-        syncHandler.handleConfigMessage(payload, (reply) => resolve(reply));
+        const wirePayload = JSON.parse(JSON.stringify(payload));
+        syncHandler.handleConfigMessage(wirePayload, (reply) => resolve(JSON.parse(JSON.stringify(reply))));
       });
     }
   };
@@ -976,5 +980,132 @@ test('config.html CSV export (download + copy) and WebView clipboard fallbacks w
   const manualTa = pageStrict.elements.get('backup-manual-copy');
   assert.equal(manualBox.hidden, false);
   assert.equal(JSON.parse(manualTa.value).matches[0].match_id, 801);
+});
+
+test('config.html Watch Settings validates 1-to-1 Button Mapping, persists & pushes to watch, and resets to defaults', async () => {
+  const storage = createMockStorage();
+  const matchStore = matchStoreMod.createMatchStore(storage);
+  const settingsStore = settingsStoreMod.createSettingsStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const sentAppMessages = [];
+  let watchConnected = true;
+
+  const mockPebble = {
+    sendAppMessage(dict, onSuccess, onFailure) {
+      sentAppMessages.push(dict);
+      if (watchConnected) {
+        if (typeof onSuccess === 'function') onSuccess({ data: { transactionId: sentAppMessages.length } });
+      } else if (typeof onFailure === 'function') {
+        onFailure({ error: { message: 'Disconnected' } });
+      }
+    },
+    sendConfigMessage(msg) {
+      if (pebbleHarness.onPushToConfig) pebbleHarness.onPushToConfig(msg);
+    }
+  };
+  const syncHandler = syncHandlerMod.createSyncHandler({
+    pebble: mockPebble,
+    store: matchStore,
+    settingsStore
+  });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // Switch to Watch Settings tab
+  const settingsTabBtn = page.elements.get('tab-settings');
+  assert.ok(settingsTabBtn, '#tab-settings button must exist');
+  settingsTabBtn.click();
+  await page.flushMicrotasks();
+
+  const viewSettings = page.elements.get('view-settings');
+  const viewHistory = page.elements.get('view-history');
+  const viewStats = page.elements.get('view-stats');
+  assert.equal(viewSettings.hidden, false);
+  assert.equal(viewHistory.hidden, true);
+  assert.equal(viewStats.hidden, true);
+
+  // Loaded defaults into controls
+  assert.equal(page.elements.get('cfg-format').value, '0');
+  assert.equal(page.elements.get('cfg-deuce').value, '0');
+  assert.equal(page.elements.get('cfg-haptics').checked, true);
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(page.elements.get('cfg-map-' + i).value, String(i));
+  }
+  assert.equal(page.elements.get('btn-save-settings').disabled, false);
+  assert.equal(page.elements.get('cfg-validation-error').hidden, true);
+
+  // Create a duplicate assignment (both UP Single and UP Double mapped to Partner Winner = 1)
+  const map0 = page.elements.get('cfg-map-0');
+  map0.value = '1';
+  map0.dispatchEvent({ type: 'change', target: map0 });
+
+  assert.equal(page.elements.get('btn-save-settings').disabled, true);
+  assert.equal(page.elements.get('cfg-validation-error').hidden, false);
+  assert.match(page.elements.get('cfg-validation-error').textContent, /Duplicate|Unmapped/i);
+
+  // Attempting save while invalid sends nothing to watch
+  await page.window.PadelCompanion.saveSettings();
+  assert.equal(sentAppMessages.length, 0);
+
+  // Fix into valid cross-polarity permutation: swap UP Single (Me W=0) and DOWN Single (Me UE=3)
+  map0.value = '3';
+  map0.dispatchEvent({ type: 'change', target: map0 });
+  const map3 = page.elements.get('cfg-map-3');
+  map3.value = '0';
+  map3.dispatchEvent({ type: 'change', target: map3 });
+
+  assert.equal(page.elements.get('btn-save-settings').disabled, false);
+  assert.equal(page.elements.get('cfg-validation-error').hidden, true);
+  assert.equal(page.elements.get('cfg-polarity-note').hidden, false);
+
+  // Update default Match Format, Deuce Rule, and Haptics Off, then Save
+  page.elements.get('cfg-format').value = '1';
+  page.elements.get('cfg-deuce').value = '1';
+  page.elements.get('cfg-haptics').checked = false;
+
+  page.elements.get('btn-save-settings').click();
+  await page.flushMicrotasks();
+
+  assert.equal(sentAppMessages.length, 1);
+  assert.deepEqual(sentAppMessages[0], {
+    CFG_FORMAT: 1,
+    CFG_DEUCE: 1,
+    CFG_HAPTICS: 0,
+    CFG_BUTTON_MAP: [3, 1, 2, 0, 4, 5]
+  });
+  assert.match(page.elements.get('cfg-sync-status').textContent, /Synced to watch/i);
+
+  // Save while watch is disconnected shows deferred sync notice, then auto-clears on reconnect
+  watchConnected = false;
+  page.elements.get('cfg-format').value = '2';
+  page.elements.get('btn-save-settings').click();
+  await page.flushMicrotasks();
+  assert.equal(settingsStore.hasPendingPush(), true);
+  assert.match(page.elements.get('cfg-sync-status').textContent, /when watch connects|pending/i);
+
+  watchConnected = true;
+  syncHandler.handleAppMessage({ WATCH_READY: 1 });
+  await page.flushMicrotasks();
+  assert.equal(settingsStore.hasPendingPush(), false);
+  assert.match(page.elements.get('cfg-sync-status').textContent, /Synced to watch/i);
+
+  // Reset to Defaults restores canonical controls and pushes defaults to watch
+  page.elements.get('btn-reset-settings').click();
+  await page.flushMicrotasks();
+
+  assert.equal(page.elements.get('cfg-format').value, '0');
+  assert.equal(page.elements.get('cfg-deuce').value, '0');
+  assert.equal(page.elements.get('cfg-haptics').checked, true);
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(page.elements.get('cfg-map-' + i).value, String(i));
+  }
+  assert.equal(page.elements.get('cfg-polarity-note').hidden, true);
+  assert.deepEqual(sentAppMessages[sentAppMessages.length - 1], {
+    CFG_FORMAT: 0,
+    CFG_DEUCE: 0,
+    CFG_HAPTICS: 1,
+    CFG_BUTTON_MAP: [0, 1, 2, 3, 4, 5]
+  });
 });
 

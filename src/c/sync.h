@@ -61,5 +61,6 @@ typedef void (*SyncInboxCallback)(DictionaryIterator *iterator, void *ctx);
 void sync_pebble_init(SyncManager *mgr, StorageStore *store,
                       SyncStateChangedCallback on_changed, void *cb_ctx);
 void sync_pebble_set_inbox_callback(SyncInboxCallback cb, void *ctx);
+bool sync_pebble_send_watch_ready(void);
 void sync_pebble_deinit(void);
 #endif
