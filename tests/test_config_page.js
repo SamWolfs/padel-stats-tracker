@@ -59,6 +59,7 @@ function createFakeElement(id, tagName) {
     },
     setAttribute(k, v) { attrs[k] = String(v); },
     getAttribute(k) { return attrs[k] !== undefined ? attrs[k] : null; },
+    removeAttribute(k) { delete attrs[k]; },
     focus() {},
     select() { this.selected = true; },
     setSelectionRange() {},
@@ -162,8 +163,11 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
 
   const bodyChildren = [];
   const domReadyListeners = [];
+  const documentElement = createFakeElement('', 'HTML');
+  const localStorageStub = env.localStorage || createMockStorage();
   const documentStub = {
     readyState: 'complete',
+    documentElement,
     body: {
       appendChild(el) {
         bodyChildren.push(el);
@@ -252,6 +256,7 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
     window: null,
     document: documentStub,
     navigator: navigatorStub,
+    localStorage: localStorageStub,
     Blob: FakeBlob,
     URL: fakeUrl,
     Pebble: PebbleBridge,
@@ -275,6 +280,8 @@ function mountConfigPage(syncHandler, pebbleHarness, envOptions) {
 
   return {
     window: sandbox,
+    documentElement,
+    localStorage: localStorageStub,
     elements,
     downloads,
     clipboardWrites,
@@ -1278,5 +1285,47 @@ test('config.html uses canonical Glossary labels, renders TB chip in History, an
   page.elements.get('tab-settings').click();
   await page.flushMicrotasks();
   assert.equal(page.elements.get('status-text').textContent, 'Watch Settings');
+});
+
+test('config.html supports automatic prefers-color-scheme light/dark themes and persists manual override', async () => {
+  const html = fs.readFileSync(CONFIG_HTML_PATH, 'utf8');
+  assert.match(html, /<meta\s+name="color-scheme"\s+content="light dark"/i);
+  assert.match(html, /@media\s*\(prefers-color-scheme:\s*dark\)/i);
+
+  const storage = createMockStorage();
+  const pageStorage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const settingsStore = settingsStoreMod.createSettingsStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store, settingsStore });
+
+  // Defaults to auto (no data-theme attribute)
+  const page = mountConfigPage(syncHandler, pebbleHarness, { localStorage: pageStorage });
+  await page.flushMicrotasks();
+  assert.equal(page.window.PadelCompanion.getTheme(), 'auto');
+  assert.equal(page.documentElement.getAttribute('data-theme'), null);
+  assert.equal(page.elements.get('cfg-theme').value, 'auto');
+
+  // Switch to light via the settings dropdown
+  page.elements.get('cfg-theme').change('light');
+  assert.equal(page.window.PadelCompanion.getTheme(), 'light');
+  assert.equal(page.documentElement.getAttribute('data-theme'), 'light');
+
+  // Switch to dark and verify it persists across remounts
+  page.elements.get('cfg-theme').change('dark');
+  assert.equal(page.window.PadelCompanion.getTheme(), 'dark');
+  assert.equal(page.documentElement.getAttribute('data-theme'), 'dark');
+
+  const remounted = mountConfigPage(syncHandler, pebbleHarness, { localStorage: pageStorage });
+  await remounted.flushMicrotasks();
+  assert.equal(remounted.window.PadelCompanion.getTheme(), 'dark');
+  assert.equal(remounted.documentElement.getAttribute('data-theme'), 'dark');
+  assert.equal(remounted.elements.get('cfg-theme').value, 'dark');
+
+  // Returning to auto clears data-theme so system prefers-color-scheme takes over
+  remounted.elements.get('cfg-theme').change('auto');
+  assert.equal(remounted.window.PadelCompanion.getTheme(), 'auto');
+  assert.equal(remounted.documentElement.getAttribute('data-theme'), null);
 });
 

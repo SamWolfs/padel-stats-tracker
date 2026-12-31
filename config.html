@@ -3,10 +3,65 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
   <title>Padel Stats Companion</title>
   <style>
     :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8;
+      --header-bg: rgba(245, 246, 248, 0.94);
+      --surface: #ffffff;
+      --surface-alt: #eef1f5;
+      --border: #d5dce4;
+      --text: #0f172a;
+      --muted: #475569;
+      --win: #15803d;
+      --win-bg: rgba(22, 163, 74, 0.12);
+      --win-border: rgba(22, 163, 74, 0.35);
+      --loss: #dc2626;
+      --loss-bg: rgba(220, 38, 38, 0.10);
+      --loss-border: rgba(220, 38, 38, 0.35);
+      --warn: #b45309;
+      --warn-bg: rgba(217, 119, 6, 0.12);
+      --warn-border: rgba(217, 119, 6, 0.35);
+      --accent: #0284c7;
+      --accent-bg: rgba(2, 132, 199, 0.12);
+      --accent-border: rgba(2, 132, 199, 0.35);
+      --radius: 12px;
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0f1419;
+        --header-bg: rgba(15, 20, 25, 0.94);
+        --surface: #182028;
+        --surface-alt: #202a35;
+        --border: #2c3947;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --win: #4ade80;
+        --win-bg: rgba(74, 222, 128, 0.14);
+        --win-border: rgba(74, 222, 128, 0.40);
+        --loss: #f87171;
+        --loss-bg: rgba(248, 113, 113, 0.14);
+        --loss-border: rgba(248, 113, 113, 0.40);
+        --warn: #fbbf24;
+        --warn-bg: rgba(251, 191, 36, 0.14);
+        --warn-border: rgba(251, 191, 36, 0.40);
+        --accent: #38bdf8;
+        --accent-bg: rgba(56, 189, 248, 0.14);
+        --accent-border: rgba(56, 189, 248, 0.35);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
       --bg: #0f1419;
+      --header-bg: rgba(15, 20, 25, 0.94);
       --surface: #182028;
       --surface-alt: #202a35;
       --border: #2c3947;
@@ -14,13 +69,16 @@
       --muted: #94a3b8;
       --win: #4ade80;
       --win-bg: rgba(74, 222, 128, 0.14);
+      --win-border: rgba(74, 222, 128, 0.40);
       --loss: #f87171;
       --loss-bg: rgba(248, 113, 113, 0.14);
+      --loss-border: rgba(248, 113, 113, 0.40);
       --warn: #fbbf24;
       --warn-bg: rgba(251, 191, 36, 0.14);
+      --warn-border: rgba(251, 191, 36, 0.40);
       --accent: #38bdf8;
       --accent-bg: rgba(56, 189, 248, 0.14);
-      --radius: 12px;
+      --accent-border: rgba(56, 189, 248, 0.35);
     }
 
     * {
@@ -41,7 +99,7 @@
       position: sticky;
       top: 0;
       z-index: 10;
-      background: rgba(15, 20, 25, 0.94);
+      background: var(--header-bg);
       border-bottom: 1px solid var(--border);
       padding: 14px 16px;
       display: flex;
@@ -202,7 +260,7 @@
     }
 
     .danger-card {
-      border-color: rgba(248, 113, 113, 0.35);
+      border-color: var(--loss-border);
       margin-top: 16px;
     }
 
@@ -442,25 +500,25 @@
     .badge-win {
       background: var(--win-bg);
       color: var(--win);
-      border: 1px solid rgba(74, 222, 128, 0.35);
+      border: 1px solid var(--win-border);
     }
 
     .badge-loss {
       background: var(--loss-bg);
       color: var(--loss);
-      border: 1px solid rgba(248, 113, 113, 0.35);
+      border: 1px solid var(--loss-border);
     }
 
     .badge-completed {
       background: var(--accent-bg);
       color: var(--accent);
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      border: 1px solid var(--accent-border);
     }
 
     .badge-incomplete {
       background: var(--warn-bg);
       color: var(--warn);
-      border: 1px solid rgba(251, 191, 36, 0.35);
+      border: 1px solid var(--warn-border);
     }
 
     .badge-open {
@@ -637,12 +695,12 @@
     }
 
     .point-pill.point-won {
-      border-color: rgba(74, 222, 128, 0.45);
+      border-color: var(--win-border);
       background: var(--win-bg);
     }
 
     .point-pill.point-lost {
-      border-color: rgba(248, 113, 113, 0.45);
+      border-color: var(--loss-border);
       background: var(--loss-bg);
     }
 
@@ -749,14 +807,14 @@
 
     .notice-error {
       background: var(--loss-bg);
-      border: 1px solid rgba(248, 113, 113, 0.45);
+      border: 1px solid var(--loss-border);
       color: var(--loss);
       font-weight: 600;
     }
 
     .notice-warn {
       background: var(--warn-bg);
-      border: 1px solid rgba(251, 191, 36, 0.45);
+      border: 1px solid var(--warn-border);
       color: var(--warn);
     }
 
@@ -1003,6 +1061,19 @@
           <button type="button" id="btn-reset-settings" class="btn">Reset to Defaults</button>
         </div>
         <div id="cfg-sync-status" class="sync-status-line"></div>
+      </div>
+
+      <h2 class="section-title">Companion Appearance</h2>
+      <div class="card">
+        <div class="field-group">
+          <label class="field-label" for="cfg-theme">Color Theme</label>
+          <select id="cfg-theme" class="select-input">
+            <option value="auto">System (Match Phone)</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+          <p class="field-hint">Follows your phone's Light/Dark setting by default, or override here to match your Pebble app theme.</p>
+        </div>
       </div>
     </section>
   </main>
@@ -2275,6 +2346,64 @@
             resetSettings();
           });
         }
+
+        var themeSel = document.getElementById('cfg-theme');
+        if (themeSel) {
+          themeSel.addEventListener('change', function () {
+            setTheme(themeSel.value);
+          });
+        }
+      }
+
+      var THEME_STORAGE_KEY = 'padel_stats_theme_v1';
+
+      function normalizeTheme(mode) {
+        if (mode === 'light' || mode === 'dark') {
+          return mode;
+        }
+        return 'auto';
+      }
+
+      function getTheme() {
+        try {
+          if (global.localStorage && typeof global.localStorage.getItem === 'function') {
+            return normalizeTheme(global.localStorage.getItem(THEME_STORAGE_KEY));
+          }
+        } catch (err) {
+          // Ignore storage access errors in restricted WebViews.
+        }
+        return 'auto';
+      }
+
+      function applyTheme(mode) {
+        var normalized = normalizeTheme(mode);
+        var rootEl = document && document.documentElement ? document.documentElement : null;
+        if (rootEl) {
+          if (normalized === 'auto') {
+            if (typeof rootEl.removeAttribute === 'function') {
+              rootEl.removeAttribute('data-theme');
+            }
+          } else if (typeof rootEl.setAttribute === 'function') {
+            rootEl.setAttribute('data-theme', normalized);
+          }
+        }
+        var themeSel = document.getElementById('cfg-theme');
+        if (themeSel) {
+          themeSel.value = normalized;
+        }
+        return normalized;
+      }
+
+      function setTheme(mode) {
+        var normalized = applyTheme(mode);
+        try {
+          if (global.localStorage && typeof global.localStorage.setItem === 'function') {
+            global.localStorage.setItem(THEME_STORAGE_KEY, normalized);
+          }
+        } catch (err) {
+          // Ignore storage access errors in restricted WebViews.
+        }
+        return normalized;
       }
 
       function onPkjsReady() {
@@ -2285,6 +2414,7 @@
       }
 
       function initBridge() {
+        applyTheme(getTheme());
         populateButtonMapOptions();
         applyVisibleTab('history');
         var confirmBox = document.getElementById('delete-confirm-box');
@@ -2346,6 +2476,8 @@
         saveSettings: saveSettings,
         resetSettings: resetSettings,
         validateSettingsForm: validateSettingsForm,
+        getTheme: getTheme,
+        setTheme: setTheme,
         getState: function () { return state; }
       };
 

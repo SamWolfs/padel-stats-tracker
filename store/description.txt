@@ -1,0 +1,19 @@
+Track padel scores and match stats eyes-free from your wrist — 100% offline.
+
+Padel Stats lets you log all six high-leverage point outcomes (Me, Partner, and Opponents Winners and Unforced Errors) using quick UP and DOWN button gestures with distinct haptic feedback and accidental-tap protection.
+
+WATCH FEATURES
+- Eyes-free 6-outcome tracking: single click, double click, and long press on UP (points won) and DOWN (points lost), with 400ms cooldown debounce and double-BACK exit guard.
+- Full padel scoring: Best of 3, Best of 3 + Super-Tiebreak, and Open-Ended formats; Golden Point or Advantage deuce rules; automatic 6-6 tiebreaks.
+- Instant multi-step Undo (SELECT) across deuce, tiebreaks, sets, and match point.
+- Crash-safe persistence & 10-match offline sync queue: play with your phone in your bag and sync automatically when reconnected.
+- Outcome-bound haptics with a global mute toggle.
+
+OFFLINE PHONE COMPANION
+- Match history with per-set score and stat breakdowns.
+- Tag partners, opponents, court, and match notes.
+- Career win rate, averages, and net differential filterable by partner.
+- Remap the 6 UP/DOWN gestures and configure default rules and haptics.
+- Export and import full JSON/CSV backups.
+
+Designed for Pebble Time 2 (emery) with the Core Pebble mobile app.

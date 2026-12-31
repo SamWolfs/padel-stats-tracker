@@ -1,9 +1,23 @@
 {
   "name": "padel-stats",
-  "author": "SamWolfs",
+  "description": "Offline-capable padel match stat tracker and scorekeeper for Pebble Time 2 (emery) with a bundled offline phone companion.",
+  "author": "StyloW",
+  "license": "MIT",
   "version": "1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SamWolfs/padel-stats-tracker.git"
+  },
+  "homepage": "https://github.com/SamWolfs/padel-stats-tracker#readme",
+  "bugs": {
+    "url": "https://github.com/SamWolfs/padel-stats-tracker/issues"
+  },
   "keywords": [
-    "pebble-app"
+    "pebble-app",
+    "padel",
+    "sports",
+    "scorekeeper",
+    "stats"
   ],
   "private": true,
   "scripts": {
@@ -22,6 +36,7 @@
     "capabilities": [
       "configurable"
     ],
+    "usesPermissions": [],
     "targetPlatforms": [
       "emery"
     ],
@@ -46,7 +61,14 @@
       "WATCH_READY"
     ],
     "resources": {
-      "media": []
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
     }
   }
 }
