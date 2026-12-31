@@ -8,7 +8,6 @@ var scoring = require('./scoring');
 var PointOutcome = scoring.PointOutcome;
 var MatchFormat = scoring.MatchFormat;
 var DeuceRule = scoring.DeuceRule;
-var MatchStatus = scoring.MatchStatus;
 var PointMilestone = scoring.PointMilestone;
 var POINT_LABELS = ['0', '15', '30', '40'];
 
@@ -262,56 +261,6 @@ function formatScoreBefore(state) {
     ' \u00b7 ' + formatPointScoreBefore(state.my_points, state.opp_points);
 }
 
-function resolveRules(detailed, options) {
-  var opts = options && typeof options === 'object' ? options : {};
-  var format;
-  var deuceRule;
-  var sets = detailed && Array.isArray(detailed.sets) ? detailed.sets : [];
-  var sIdx;
-  var gIdx;
-  var pIdx;
-
-  if (typeof opts.format === 'number') {
-    format = opts.format;
-  } else if (detailed && typeof detailed.format === 'number') {
-    format = detailed.format;
-  } else if (detailed && detailed.status === MatchStatus.OPEN_ENDED) {
-    format = MatchFormat.OPEN_ENDED;
-  } else {
-    format = MatchFormat.BEST_OF_3;
-    for (sIdx = 0; sIdx < sets.length; sIdx += 1) {
-      if (sets[sIdx] && sets[sIdx].is_super_tiebreak) {
-        format = MatchFormat.SUPER_TIEBREAK;
-        break;
-      }
-    }
-  }
-
-  if (typeof opts.deuce_rule === 'number') {
-    deuceRule = opts.deuce_rule;
-  } else if (detailed && typeof detailed.deuce_rule === 'number') {
-    deuceRule = detailed.deuce_rule;
-  } else {
-    deuceRule = DeuceRule.GOLDEN_POINT;
-    for (sIdx = 0; sIdx < sets.length; sIdx += 1) {
-      var games = sets[sIdx] && Array.isArray(sets[sIdx].games) ? sets[sIdx].games : [];
-      for (gIdx = 0; gIdx < games.length; gIdx += 1) {
-        var pts = games[gIdx] && Array.isArray(games[gIdx].points) ? games[gIdx].points : [];
-        for (pIdx = 0; pIdx < pts.length; pIdx += 1) {
-          if (pts[pIdx].score_after === 'Ad-In' || pts[pIdx].score_after === 'Ad-Out') {
-            deuceRule = DeuceRule.ADVANTAGE;
-            break;
-          }
-        }
-        if (deuceRule === DeuceRule.ADVANTAGE) break;
-      }
-      if (deuceRule === DeuceRule.ADVANTAGE) break;
-    }
-  }
-
-  return { format: format, deuceRule: deuceRule };
-}
-
 function compareTurningPoints(a, b) {
   var magDiff = Math.abs(b.wp_delta) - Math.abs(a.wp_delta);
   if (Math.abs(magDiff) > 1e-12) {
@@ -364,9 +313,9 @@ function selectTurningPoints(candidates) {
 }
 
 function computeWinProbabilityAnalysis(detailed, options) {
-  var rules = resolveRules(detailed, options);
+  var rules = scoring.resolveMatchRules(detailed, options);
   var format = rules.format;
-  var deuceRule = rules.deuceRule;
+  var deuceRule = rules.deuce_rule;
   var isOpenEnded = format === MatchFormat.OPEN_ENDED;
   var wpScope = isOpenEnded ? 'set' : 'match';
 
@@ -376,9 +325,7 @@ function computeWinProbabilityAnalysis(detailed, options) {
   var setFinalWp = [];
   var candidates = [];
 
-  var meImpact = 0;
-  var partnerImpact = 0;
-  var oppImpact = 0;
+  var impact = { me: 0, partner: 0, opponents: 0 };
 
   var state = scoring.createEmptyState();
   var actualLog = scoring.createMatchLog(format, deuceRule);
@@ -437,19 +384,7 @@ function computeWinProbabilityAnalysis(detailed, options) {
         var deltaPct = normalizeZero((wpAfter - wpBefore) * 100);
         var absDeltaPct = Math.abs(deltaPct);
 
-        if (outcome === PointOutcome.ME_WINNER) {
-          meImpact += absDeltaPct;
-        } else if (outcome === PointOutcome.ME_UE) {
-          meImpact -= absDeltaPct;
-        } else if (outcome === PointOutcome.PARTNER_WINNER) {
-          partnerImpact += absDeltaPct;
-        } else if (outcome === PointOutcome.PARTNER_UE) {
-          partnerImpact -= absDeltaPct;
-        } else if (outcome === PointOutcome.OPP_WINNER) {
-          oppImpact += absDeltaPct;
-        } else if (outcome === PointOutcome.OPP_UE) {
-          oppImpact -= absDeltaPct;
-        }
+        scoring.applyOutcomeAttribution(impact, outcome, absDeltaPct);
 
         pointCount += 1;
         setHasPoints = true;
@@ -504,10 +439,10 @@ function computeWinProbabilityAnalysis(detailed, options) {
     wp_delta: deltaSeries,
     set_final_wp: setFinalWp,
     clutch_impact: {
-      me: normalizeZero(meImpact),
-      partner: normalizeZero(partnerImpact),
-      team: normalizeZero(meImpact + partnerImpact),
-      opponents: normalizeZero(oppImpact),
+      me: normalizeZero(impact.me),
+      partner: normalizeZero(impact.partner),
+      team: normalizeZero(impact.me + impact.partner),
+      opponents: normalizeZero(impact.opponents),
       expected_net: normalizeZero(expectedNet)
     },
     turning_points: selectTurningPoints(candidates)

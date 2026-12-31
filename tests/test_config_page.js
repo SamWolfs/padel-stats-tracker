@@ -2355,7 +2355,7 @@ test('config.html renders Match Profile & Flow and Clutch Performance cards betw
   assert.doesNotMatch(detailHtml, /Super-TB/);
 });
 
-test('config.html handles Advantage deuce and 1-point zero-clutch/zero-UE coaching cards cleanly', async () => {
+test('config.html handles Advantage deuce and 1-point zero-clutch/zero-Unforced-Error coaching cards cleanly', async () => {
   const storage = createMockStorage();
   const store = matchStoreMod.createMatchStore(storage);
   const pebbleHarness = { onPushToConfig: null };
@@ -2688,4 +2688,164 @@ test('config.html Aggregate Stats renders Partner Chemistry table on All Partner
   assert.match(untaggedHtml, /data-section="career-clutch"/);
   assert.doesNotMatch(untaggedHtml, /data-section="partner-chemistry"/);
   assert.doesNotMatch(untaggedHtml, /Partner Chemistry/);
+});
+
+test('config.html defines theme-styled .badge-warn CSS class and uses canonical Within-Set bounce-back copy', async () => {
+  const htmlSource = fs.readFileSync(path.join(__dirname, '..', 'config.html'), 'utf8');
+  const styleMatch = htmlSource.match(/<style>([\s\S]*?)<\/style>/i);
+  assert.ok(styleMatch, 'config.html must contain a <style> block');
+  const css = styleMatch[1];
+
+  const badgeWarnRule = css.match(/\.badge-warn\s*\{([^}]*)\}/);
+  assert.ok(badgeWarnRule, 'config.html must define .badge-warn CSS class for Set WP badge');
+  assert.match(badgeWarnRule[1], /var\(--warn-bg\)/);
+  assert.match(badgeWarnRule[1], /var\(--warn\)/);
+  assert.match(badgeWarnRule[1], /var\(--warn-border\)/);
+
+  assert.doesNotMatch(htmlSource, /Within-Set recovery/i, 'Should use canonical bounce-back terminology');
+  assert.match(htmlSource, /Within-Set bounce-back/);
+});
+
+test('config.html avoids signed-zero (+0.0 / -0.0) styling on tiny averages and Clutch Impact bars', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+  const O = scoring.PointOutcome;
+
+  // 25 matches with Partner "Sam":
+  // Match 1: Me +1, Partner -1, Opponents +1 (Our Team 0 -> add extra Me Winner in match 2 so Our Team = +1 / 25 = +0.04)
+  // Specifically across 25 matches:
+  //   Me total net = +1 (+0.04/match)
+  //   Partner total net = -1 (-0.04/match)
+  //   Opponents total net = -1 (-0.04/match)
+  //   Our Team total net = 0, wait let's make:
+  //   Match 1: [ME_WINNER] -> Me +1, Partner 0, Team +1, Opp 0
+  //   Match 2: [PARTNER_UE, OPP_UE] -> Me 0, Partner -1, Team -1, Opp -1
+  //   Match 3: [ME_WINNER] -> Me +1, Partner 0, Team +1, Opp 0  (Wait: that gives Me +2 = +0.08)
+  // Better: 25 matches:
+  //   Match 1: [ME_WINNER, OPP_UE] -> Me +1, Partner 0, Team +1, Opp -1
+  //   Matches 2..25: [ME_WINNER, ME_UE] -> Me 0, Partner 0, Team 0, Opp 0
+  // That yields over 25 matches:
+  //   Me avg = +1/25 = +0.04 -> rounds to 0.0 (must be neutral net-zero, NOT +0.0 net-pos)
+  //   Team avg = +1/25 = +0.04 -> rounds to 0.0 (must be neutral net-zero, NOT +0.0 net-pos)
+  //   Opponents avg = -1/25 = -0.04 -> rounds to 0.0 (must be neutral net-zero, NOT -0.0 net-neg)
+  for (let m = 0; m < 25; m += 1) {
+    const matchId = 2101 + m;
+    const hist = m === 0 ? [O.ME_WINNER, O.OPP_UE] : [O.ME_WINNER, O.ME_UE];
+    syncHandler.handleAppMessage(makeSyncPayload({
+      matchId,
+      startTs: 1705000000 + m * 3600,
+      endTs: 1705001800 + m * 3600,
+      format: scoring.MatchFormat.OPEN_ENDED,
+      deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+      status: scoring.MatchStatus.OPEN_ENDED,
+      history: hist
+    }));
+    store.updateMatchMetadata(matchId, { partner: 'Sam' });
+  }
+
+  // Wrap syncHandler to also test tiny non-zero Clutch Impact (0.04 / -0.04) where displayed label is 0.0%
+  const wrappedHandler = {
+    handleConfigMessage(msg, respond) {
+      syncHandler.handleConfigMessage(msg, (reply) => {
+        if (msg && msg.type === 'get_match_detail' && reply && reply.ok && reply.detail && reply.detail.analytics) {
+          reply.detail.analytics.clutch_impact = {
+            me: 0.04,
+            partner: -0.04,
+            team: 0,
+            opponents: 0.8,
+            expected_net: -0.8
+          };
+        }
+        respond(reply);
+      });
+    }
+  };
+
+  const page = mountConfigPage(wrappedHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // 1) Aggregate Stats Per-Match Averages & Partner Chemistry
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+  const statsHtml = page.elements.get('stats-content').innerHTML;
+
+  assert.doesNotMatch(statsHtml, /\+0\.0\b/, 'Aggregate Stats must never render +0.0');
+  assert.doesNotMatch(statsHtml, /-0\.0\b/, 'Aggregate Stats must never render -0.0');
+
+  const avgCells = [...statsHtml.matchAll(/<td class="(net-pos|net-neg|net-zero)">(0\.0)<\/td>/g)];
+  assert.ok(avgCells.length >= 4, 'Tiny rounded-to-zero averages must render 0.0');
+  for (const m of avgCells) {
+    assert.equal(m[1], 'net-zero', 'Rounded 0.0 average must use neutral net-zero class');
+  }
+
+  // 2) Clutch Impact tiny non-zero (0.04 / -0.04) -> 0.0% label, net-zero class, and NO colored bar
+  await page.window.PadelCompanion.openMatchDetail(2101);
+  await page.flushMicrotasks();
+  const detailEl = page.elements.get('detail-content');
+  clickDelegated(detailEl, { 'data-timeline-mode': 'win_probability' });
+  const wpHtml = detailEl.innerHTML;
+
+  const meImpactRow = wpHtml.match(/<div[^>]*data-clutch-impact="me"[^>]*>[\s\S]*?<\/div>/)[0];
+  assert.match(meImpactRow, /class="clutch-impact-val net-zero">0\.0%</);
+  assert.doesNotMatch(meImpactRow, /clutch-bar-fill/, '0.0% Clutch Impact row must not render a colored bar');
+
+  const partnerImpactRow = wpHtml.match(/<div[^>]*data-clutch-impact="partner"[^>]*>[\s\S]*?<\/div>/)[0];
+  assert.match(partnerImpactRow, /class="clutch-impact-val net-zero">0\.0%</);
+  assert.doesNotMatch(partnerImpactRow, /clutch-bar-fill/, '0.0% negative Clutch Impact row must not render a colored bar');
+
+  const oppImpactRow = wpHtml.match(/<div[^>]*data-clutch-impact="opponents"[^>]*>[\s\S]*?<\/div>/)[0];
+  assert.match(oppImpactRow, /class="clutch-impact-val net-pos">\+0\.8%/);
+  assert.match(oppImpactRow, /clutch-bar-fill is-pos/, 'Non-zero Clutch Impact row must render its bar');
+});
+
+test('config.html flips Super-Tiebreak Set divider label to text-anchor="end" before right SVG edge', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+  const O = scoring.PointOutcome;
+
+  // Construct a 3-set SUPER_TIEBREAK match where Set 1 = 40 pts (6-4), Set 2 = 40 pts (4-6),
+  // and Super-Tiebreak = 16 pts (10-6). Total = 96 pts; STB divider is at point 80:
+  // bx = 36 + (80 / 96) * 312 = 296 (which is within 64px of the 360px right edge and would clip "Super-Tiebreak" if left-anchored).
+  const hist = [];
+  function pushGame(winnerOutcome) {
+    for (let i = 0; i < 4; i += 1) hist.push(winnerOutcome);
+  }
+  // Set 1: 6-4 (40 pts)
+  for (let g = 0; g < 4; g += 1) { pushGame(O.ME_WINNER); pushGame(O.OPP_WINNER); }
+  pushGame(O.ME_WINNER);
+  pushGame(O.ME_WINNER);
+  // Set 2: 4-6 (40 pts)
+  for (let g = 0; g < 4; g += 1) { pushGame(O.ME_WINNER); pushGame(O.OPP_WINNER); }
+  pushGame(O.OPP_WINNER);
+  pushGame(O.OPP_WINNER);
+  // Super-Tiebreak: 10-6 (16 pts)
+  for (let p = 0; p < 6; p += 1) { hist.push(O.ME_WINNER); hist.push(O.OPP_WINNER); }
+  for (let p = 0; p < 4; p += 1) { hist.push(O.ME_WINNER); }
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 2201,
+    startTs: 1705100000,
+    endTs: 1705104200,
+    format: scoring.MatchFormat.SUPER_TIEBREAK,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED,
+    history: hist
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+  await page.window.PadelCompanion.openMatchDetail(2201);
+  await page.flushMicrotasks();
+
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+  const stbTextMatch = detailHtml.match(/<text class="timeline-set-label" x="([^"]+)" y="[^"]+" text-anchor="([^"]+)">Super-Tiebreak<\/text>/);
+  assert.ok(stbTextMatch, 'Match Timeline must render Super-Tiebreak Set divider label');
+  assert.equal(stbTextMatch[2], 'end', 'Super-Tiebreak divider near right SVG edge must flip to text-anchor="end" to avoid clipping');
+  assert.ok(Number(stbTextMatch[1]) < 296, 'Right-aligned Super-Tiebreak label must be placed left of the divider line');
 });

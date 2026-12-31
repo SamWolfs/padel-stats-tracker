@@ -661,3 +661,76 @@ test('computeMatchAnalytics integrates Win Probability, Point Importance, Clutch
     Math.abs(((oeRes.clutch_impact.me + oeRes.clutch_impact.partner) - oeRes.clutch_impact.opponents) - oeExpected) < 1e-9
   );
 });
+
+test('computeMatchDuration and computeMatchAnalytics expose deterministic duration_seconds', () => {
+  assert.equal(analytics.computeMatchDuration({ start_timestamp: 1700000000, end_timestamp: 1700003600 }), 3600);
+  assert.equal(analytics.computeMatchDuration({ start_timestamp: 1700000000, end_timestamp: 1700000045 }), 45);
+  assert.equal(analytics.computeMatchDuration({ start_timestamp: 0, end_timestamp: 1700003600 }), null);
+  assert.equal(analytics.computeMatchDuration({ start_timestamp: 1700003600, end_timestamp: 1700003600 }), null);
+  assert.equal(analytics.computeMatchDuration({ start_timestamp: 1700003600, end_timestamp: 1700003000 }), null);
+  assert.equal(analytics.computeMatchDuration({ start_timestamp: -10, end_timestamp: 100 }), null);
+  assert.equal(analytics.computeMatchDuration(null), null);
+  assert.equal(analytics.computeMatchDuration(undefined), null);
+  assert.equal(analytics.computeMatchDuration({}), null);
+
+  const detailed = replayHistory([O.ME_WINNER, O.PARTNER_WINNER], scoring.MatchFormat.BEST_OF_3, scoring.DeuceRule.GOLDEN_POINT);
+
+  const withValidTs = analytics.computeMatchAnalytics(detailed, {
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+    start_timestamp: 1700000000,
+    end_timestamp: 1700002700
+  });
+  assert.equal(withValidTs.duration_seconds, 2700);
+
+  const withInvalidTs = analytics.computeMatchAnalytics(detailed, {
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuce_rule: scoring.DeuceRule.GOLDEN_POINT,
+    start_timestamp: 1700002700,
+    end_timestamp: 1700002700
+  });
+  assert.strictEqual(withInvalidTs.duration_seconds, null);
+
+  const withoutRecord = analytics.computeMatchAnalytics(detailed);
+  assert.strictEqual(withoutRecord.duration_seconds, null);
+});
+
+test('computeMatchAnalytics and computeClutchPerformance without matchRecord honor detailed.format and detailed.deuce_rule and match win_probability', () => {
+  const winProbability = require('../src/pkjs/win_probability');
+
+  // 1) ADVANTAGE match reaching 40-40 with no Ad-In/Ad-Out points played yet
+  const advTo4040 = [
+    O.ME_WINNER, O.ME_WINNER, O.ME_WINNER,
+    O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER
+  ];
+  const advDetailed = replayHistory(advTo4040, scoring.MatchFormat.BEST_OF_3, scoring.DeuceRule.ADVANTAGE);
+  const advClutch = analytics.computeClutchPerformance(advDetailed);
+  const advAnalytics = analytics.computeMatchAnalytics(advDetailed);
+  const advWp = winProbability.computeWinProbabilityAnalysis(advDetailed);
+
+  assert.equal(advClutch.deuce_rule, scoring.DeuceRule.ADVANTAGE);
+  assert.equal(advAnalytics.clutch.deuce_rule, scoring.DeuceRule.ADVANTAGE);
+  assert.equal(advClutch.golden_point.total, 0);
+  assert.deepEqual(advAnalytics.timeline.win_probability, advWp.win_probability);
+  assert.deepEqual(advAnalytics.clutch_impact, advWp.clutch_impact);
+
+  // 2) SUPER_TIEBREAK match before Set 3 (1-1 in sets, 0 points played in Super-Tiebreak yet)
+  const stbBeforeSet3 = new Array(24).fill(O.ME_WINNER).concat(new Array(24).fill(O.OPP_WINNER));
+  const stbDetailed = replayHistory(stbBeforeSet3, scoring.MatchFormat.SUPER_TIEBREAK, scoring.DeuceRule.GOLDEN_POINT);
+  const stbClutch = analytics.computeClutchPerformance(stbDetailed);
+  const stbAnalytics = analytics.computeMatchAnalytics(stbDetailed);
+  const stbWp = winProbability.computeWinProbabilityAnalysis(stbDetailed);
+
+  assert.equal(stbClutch.format, scoring.MatchFormat.SUPER_TIEBREAK);
+  assert.equal(stbAnalytics.clutch.format, scoring.MatchFormat.SUPER_TIEBREAK);
+  assert.deepEqual(stbAnalytics.timeline.win_probability, stbWp.win_probability);
+  assert.deepEqual(stbAnalytics.clutch_impact, stbWp.clutch_impact);
+
+  // 3) Explicit matchRecord overrides detailed fields when provided
+  const overridden = analytics.computeClutchPerformance(advDetailed, {
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuce_rule: scoring.DeuceRule.GOLDEN_POINT
+  });
+  assert.equal(overridden.format, scoring.MatchFormat.OPEN_ENDED);
+  assert.equal(overridden.deuce_rule, scoring.DeuceRule.GOLDEN_POINT);
+});
