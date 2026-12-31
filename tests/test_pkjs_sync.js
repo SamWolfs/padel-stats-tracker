@@ -689,3 +689,53 @@ test('export_csv returns RFC 4180 summary table with filename and edited metadat
   assert.ok(csvReply.content.includes('"Marco, Luis"'));
   assert.ok(csvReply.content.includes('"Said ""great lob""\nNext set tighter",0,1800\r\n'));
 });
+
+test('get_match_detail includes deterministic analytics timeline for Net Differential, Momentum, and Set boundaries', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  // Set 1: 6-0 Us (24 Me Winners)
+  // Set 2: 1 point (Opponents Winner) -> total 25 points, Set boundary after point 24
+  const history = [];
+  for (let i = 0; i < 24; i += 1) history.push(O.ME_WINNER);
+  history.push(O.OPP_WINNER);
+
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 960,
+    startTs: 1700650000,
+    endTs: 1700652000,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history
+  }));
+
+  let detailReply1 = null;
+  let detailReply2 = null;
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 960 }, (r) => { detailReply1 = r; });
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 960 }, (r) => { detailReply2 = r; });
+
+  assert.equal(detailReply1.ok, true);
+  assert.ok(detailReply1.detail.analytics, 'detail must include analytics');
+  assert.deepEqual(detailReply1.detail.analytics, detailReply2.detail.analytics, 'analytics must be deterministic');
+
+  const tl = detailReply1.detail.analytics.timeline;
+  assert.equal(tl.total_points, 25);
+  assert.equal(tl.net_diff.me.length, 25);
+  assert.equal(tl.net_diff.me[23], 24);
+  assert.equal(tl.net_diff.me[24], 24);
+  assert.equal(tl.net_diff.partner[24], 0);
+  assert.equal(tl.net_diff.team[24], 24);
+  assert.equal(tl.net_diff.opponents[23], 0);
+  assert.equal(tl.net_diff.opponents[24], 1);
+  assert.equal(tl.momentum.length, 25);
+  assert.equal(tl.momentum[0], 25);
+  assert.ok(tl.momentum[23] > 99 && tl.momentum[23] <= 100);
+  assert.ok(tl.momentum[24] < tl.momentum[23] && tl.momentum[24] >= -100);
+  assert.deepEqual(tl.set_boundaries, [
+    { set_number: 2, point_index: 24, is_super_tiebreak: false }
+  ]);
+});

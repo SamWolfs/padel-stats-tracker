@@ -1529,3 +1529,315 @@ test('config.html wraps Score Progression in a collapsed-by-default <details> di
   assert.match(lines[2], /^1301,.*,-1,1800$/);
 });
 
+function clickDelegated(containerEl, attrs) {
+  const buttonEl = {
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+    parentNode: containerEl
+  };
+  const childSpan = {
+    getAttribute() { return null; },
+    parentNode: buttonEl
+  };
+  containerEl.dispatchEvent({ type: 'click', target: childSpan, preventDefault() {} });
+}
+
+test('config.html renders Match Timeline directly below Overall Match Stats defaulting to Net Differential SVG with Set dividers and dashed Opponents line', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // Set 1: 6-0 Us (12 Me Winners, 12 Partner Winners = 24 pts)
+  // Set 2: 4 pts (Opp Winner, Me UE, Opp UE, Partner UE) -> total 28 pts
+  const history = [];
+  for (let i = 0; i < 24; i += 1) {
+    history.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+  }
+  history.push(O.OPP_WINNER, O.ME_UE, O.OPP_UE, O.PARTNER_UE);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1401,
+    startTs: 1701000000,
+    endTs: 1701002400,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  await page.window.PadelCompanion.openMatchDetail(1401);
+  await page.flushMicrotasks();
+
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+
+  // Placement: directly below Overall Match Stats and above Per-Set Breakdown
+  const overallPos = detailHtml.indexOf('Overall Match Stats');
+  const timelinePos = detailHtml.indexOf('Match Timeline');
+  const perSetPos = detailHtml.indexOf('Per-Set Breakdown');
+  assert.ok(overallPos >= 0, 'Overall Match Stats section must exist');
+  assert.ok(timelinePos > overallPos, 'Match Timeline must appear after Overall Match Stats');
+  assert.ok(perSetPos > timelinePos, 'Match Timeline must appear before Per-Set Breakdown');
+
+  // Inline <svg> rendered without http:// xmlns and with zero NaN
+  const svgMatch = detailHtml.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/i);
+  assert.ok(svgMatch, 'Match Timeline must render an inline <svg>');
+  const svg = svgMatch[0];
+  assert.doesNotMatch(svg, /https?:\/\//i, 'SVG must not include http:// xmlns');
+  assert.doesNotMatch(svg, /\bNaN\b|Infinity/, 'SVG must contain no NaN or Infinity coordinates');
+
+  // Mode switcher defaults to Net Differential
+  assert.match(detailHtml, /data-timeline-mode="net_diff"[^>]*aria-pressed="true"/);
+  assert.match(detailHtml, /data-timeline-mode="momentum"[^>]*aria-pressed="false"/);
+
+  // Zero baseline, vertical Set divider for Set 2, and all 4 series including dashed Opponents line
+  assert.match(svg, /class="timeline-zero-line"/, 'Net Differential chart must include 0 baseline');
+  assert.match(svg, /class="timeline-set-divider"/, 'multi-set match must include vertical Set divider');
+  assert.match(svg, /Set 2/, 'Set divider must label Set 2');
+  assert.match(svg, /data-series="me"/, 'Me curve must be plotted');
+  assert.match(svg, /data-series="partner"/, 'Partner curve must be plotted');
+  assert.match(svg, /data-series="team"/, 'Our Team curve must be plotted');
+  assert.match(svg, /data-series="opponents"[^>]*stroke-dasharray=/, 'Opponents curve must be dashed');
+
+  // Legend pills use canonical domain terms
+  assert.match(detailHtml, /data-timeline-series="team"[^>]*aria-pressed="true"[^>]*>[\s\S]*Our Team/);
+  assert.match(detailHtml, /data-timeline-series="me"[^>]*aria-pressed="true"[^>]*>[\s\S]*Me/);
+  assert.match(detailHtml, /data-timeline-series="partner"[^>]*aria-pressed="true"[^>]*>[\s\S]*Partner/);
+  assert.match(detailHtml, /data-timeline-series="opponents"[^>]*aria-pressed="true"[^>]*>[\s\S]*Opponents/);
+});
+
+test('config.html switches Match Timeline to Momentum mode (-100 to +100 EMA wave around 0 centerline contrasting Our Team and Opponents)', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // Set 1: 6-0 Us (24 pts -> strong positive momentum)
+  // Set 2: 8 straight Opponents Winners -> swings across 0 into negative momentum
+  const history = [];
+  for (let i = 0; i < 24; i += 1) history.push(O.ME_WINNER);
+  for (let i = 0; i < 8; i += 1) history.push(O.OPP_WINNER);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1402,
+    startTs: 1701010000,
+    endTs: 1701012400,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  await page.window.PadelCompanion.openMatchDetail(1402);
+  await page.flushMicrotasks();
+
+  const detailEl = page.elements.get('detail-content');
+  clickDelegated(detailEl, { 'data-timeline-mode': 'momentum' });
+
+  const momHtml = detailEl.innerHTML;
+  assert.match(momHtml, /data-timeline-active-mode="momentum"/);
+  assert.match(momHtml, /data-timeline-mode="momentum"[^>]*aria-pressed="true"/);
+  assert.match(momHtml, /data-timeline-mode="net_diff"[^>]*aria-pressed="false"/);
+
+  const svgMatch = momHtml.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/i);
+  assert.ok(svgMatch, 'Momentum mode must render an inline <svg>');
+  const svg = svgMatch[0];
+  assert.doesNotMatch(svg, /https?:\/\//i);
+  assert.doesNotMatch(svg, /\bNaN\b|Infinity/);
+  assert.match(svg, /class="timeline-zero-line"/, 'Momentum chart must include 0 centerline');
+  assert.match(svg, />\+100<\/text>/, 'Momentum chart must label +100 axis bound');
+  assert.match(svg, />0<\/text>/, 'Momentum chart must label 0 centerline');
+  assert.match(svg, />-100<\/text>/, 'Momentum chart must label -100 axis bound');
+  assert.match(svg, /class="timeline-set-divider"/, 'Momentum chart must keep vertical Set divider');
+  assert.match(svg, /data-momentum-side="our_team"[^>]*var\(--win\)/, 'positive momentum wave must contrast Our Team with --win');
+  assert.match(svg, /data-momentum-side="opponents"[^>]*var\(--loss\)/, 'negative momentum wave must contrast Opponents with --loss');
+  assert.match(momHtml, /Our Team/, 'Momentum legend must label Our Team');
+  assert.match(momHtml, /Opponents/, 'Momentum legend must label Opponents');
+
+  // Switch back to Net Differential
+  clickDelegated(detailEl, { 'data-timeline-mode': 'net_diff' });
+  const backHtml = detailEl.innerHTML;
+  assert.match(backHtml, /data-timeline-active-mode="net_diff"/);
+  assert.match(backHtml, /data-series="team"/);
+  assert.match(backHtml, /data-series="opponents"/);
+});
+
+test('config.html toggles Me, Partner, Our Team, and Opponents legend pills on Net Differential without breaking layout or axes', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  const history = [O.ME_WINNER, O.PARTNER_WINNER, O.OPP_WINNER, O.OPP_UE, O.ME_UE, O.PARTNER_UE];
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1403,
+    startTs: 1701020000,
+    endTs: 1701021200,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  await page.window.PadelCompanion.openMatchDetail(1403);
+  await page.flushMicrotasks();
+
+  const detailEl = page.elements.get('detail-content');
+
+  // Hide Opponents series
+  clickDelegated(detailEl, { 'data-timeline-series': 'opponents' });
+  let html = detailEl.innerHTML;
+  assert.match(html, /data-timeline-series="opponents"[^>]*aria-pressed="false"/);
+  assert.doesNotMatch(html, /data-series="opponents"/);
+  assert.match(html, /data-series="me"/);
+  assert.match(html, /data-series="partner"/);
+  assert.match(html, /data-series="team"/);
+  assert.match(html, /class="timeline-zero-line"/);
+
+  // Hide remaining 3 series -> axes & baseline stay intact, no NaN
+  clickDelegated(detailEl, { 'data-timeline-series': 'me' });
+  clickDelegated(detailEl, { 'data-timeline-series': 'partner' });
+  clickDelegated(detailEl, { 'data-timeline-series': 'team' });
+  html = detailEl.innerHTML;
+  assert.doesNotMatch(html, /<polyline\b/);
+  assert.match(html, /<svg\b[^>]*class="timeline-svg"/);
+  assert.match(html, /class="timeline-zero-line"/);
+  assert.match(html, />0<\/text>/);
+  assert.doesNotMatch(html, /\bNaN\b|Infinity/);
+
+  // Re-enable Opponents and Me -> both reappear
+  clickDelegated(detailEl, { 'data-timeline-series': 'opponents' });
+  clickDelegated(detailEl, { 'data-timeline-series': 'me' });
+  html = detailEl.innerHTML;
+  assert.match(html, /data-timeline-series="opponents"[^>]*aria-pressed="true"/);
+  assert.match(html, /data-timeline-series="me"[^>]*aria-pressed="true"/);
+  assert.match(html, /data-series="opponents"[^>]*stroke-dasharray=/);
+  assert.match(html, /data-series="me"/);
+  assert.doesNotMatch(html, /data-series="partner"/);
+  assert.doesNotMatch(html, /data-series="team"/);
+});
+
+test('config.html renders valid non-NaN SVG coordinates for 1-point, single-set, Tiebreak/Super-Tiebreak, and 512-point matches in both timeline modes', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+
+  // 1) 1-point match
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1410, startTs: 1701100000, endTs: 1701100030,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.OPP_UE]
+  }));
+
+  // 2) Single-set match (6-0 Us = 24 pts)
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1411, startTs: 1701110000, endTs: 1701111200,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: new Array(24).fill(O.ME_WINNER)
+  }));
+
+  // 3) Multi-set match with Tiebreak (7-6) + Set 2 (0-6) + Super-Tiebreak (10-8)
+  const stbHistory = [];
+  for (let g = 0; g < 6; g += 1) {
+    for (let p = 0; p < 4; p += 1) stbHistory.push(O.ME_WINNER);
+    for (let p = 0; p < 4; p += 1) stbHistory.push(O.OPP_WINNER);
+  }
+  for (let p = 0; p < 7; p += 1) stbHistory.push(O.PARTNER_WINNER);
+  for (let p = 0; p < 24; p += 1) stbHistory.push(O.OPP_WINNER);
+  for (let p = 0; p < 8; p += 1) {
+    stbHistory.push(O.ME_WINNER);
+    stbHistory.push(O.OPP_WINNER);
+  }
+  stbHistory.push(O.ME_WINNER, O.PARTNER_WINNER);
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1412, startTs: 1701120000, endTs: 1701125400,
+    format: scoring.MatchFormat.SUPER_TIEBREAK, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: stbHistory
+  }));
+
+  // 4) 512-point capacity match (Open-Ended Advantage alternating to keep match active through 512 pts)
+  const capHistory = [];
+  for (let i = 0; i < scoring.MAX_HISTORY; i += 1) {
+    if (i % 4 === 0) capHistory.push(O.ME_WINNER);
+    else if (i % 4 === 1) capHistory.push(O.OPP_WINNER);
+    else if (i % 4 === 2) capHistory.push(O.PARTNER_UE);
+    else capHistory.push(O.OPP_UE);
+  }
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1413, startTs: 1701130000, endTs: 1701137200,
+    format: scoring.MatchFormat.OPEN_ENDED, deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.OPEN_ENDED, history: capHistory
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  function assertValidSvg(html, label) {
+    const svgMatch = html.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/i);
+    assert.ok(svgMatch, `${label}: must render inline <svg>`);
+    const svg = svgMatch[0];
+    assert.doesNotMatch(svg, /https?:\/\//i, `${label}: must not contain http://`);
+    assert.doesNotMatch(svg, /\bNaN\b|Infinity|undefined/, `${label}: must not contain NaN/Infinity/undefined`);
+    // Every numeric attribute (x, y, x1, y1, x2, y2, cx, cy) must be a valid finite number
+    for (const m of svg.matchAll(/\b(?:x|y|x1|y1|x2|y2|cx|cy)="([^"]+)"/g)) {
+      assert.ok(Number.isFinite(Number(m[1])), `${label}: coordinate ${m[0]} must be finite`);
+    }
+    return svg;
+  }
+
+  const cases = [
+    { id: 1410, name: '1-point', expectedDividers: 0, expectedPolyPts: 2 },
+    { id: 1411, name: 'single-set', expectedDividers: 0, expectedPolyPts: 25 },
+    { id: 1412, name: 'tiebreak+super-tiebreak', expectedDividers: 2, expectedPolyPts: 98 },
+    { id: 1413, name: '512-point', expectedDividers: 0, expectedPolyPts: 513 }
+  ];
+
+  const detailEl = page.elements.get('detail-content');
+  for (const c of cases) {
+    await page.window.PadelCompanion.openMatchDetail(c.id);
+    await page.flushMicrotasks();
+
+    // Net Differential mode
+    const ndSvg = assertValidSvg(detailEl.innerHTML, `${c.name} net_diff`);
+    const ndDividers = [...ndSvg.matchAll(/class="timeline-set-divider"/g)];
+    assert.equal(ndDividers.length, c.expectedDividers, `${c.name} net_diff set divider count`);
+    const teamPoly = ndSvg.match(/<polyline data-series="team"[^>]*points="([^"]+)"/);
+    assert.ok(teamPoly, `${c.name} must render team polyline`);
+    const pairs = teamPoly[1].trim().split(/\s+/);
+    assert.equal(pairs.length, c.expectedPolyPts, `${c.name} team polyline vertex count`);
+    for (const pair of pairs) {
+      const [px, py] = pair.split(',').map(Number);
+      assert.ok(Number.isFinite(px) && Number.isFinite(py), `${c.name} vertex ${pair} must be finite`);
+    }
+    if (c.id === 1412) {
+      assert.match(ndSvg, /Set 2/);
+      assert.match(ndSvg, /Super-Tiebreak/);
+    }
+
+    // Momentum mode
+    clickDelegated(detailEl, { 'data-timeline-mode': 'momentum' });
+    const momSvg = assertValidSvg(detailEl.innerHTML, `${c.name} momentum`);
+    const momDividers = [...momSvg.matchAll(/class="timeline-set-divider"/g)];
+    assert.equal(momDividers.length, c.expectedDividers, `${c.name} momentum set divider count`);
+    assert.match(momSvg, /data-momentum-side="(?:our_team|opponents)"/, `${c.name} momentum wave must render`);
+  }
+});
+

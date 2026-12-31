@@ -23,7 +23,7 @@
   "scripts": {
     "test": "npm run test:c && npm run test:js",
     "test:c": "gcc -std=c99 -Wall -Wextra -Werror -Isrc/c -o /tmp/padel-stats-test-scoring tests/test_scoring.c src/c/scoring.c && /tmp/padel-stats-test-scoring && gcc -std=c99 -Wall -Wextra -Werror -Isrc/c -o /tmp/padel-stats-test-guard tests/test_input_guard.c src/c/input_guard.c && /tmp/padel-stats-test-guard && gcc -std=c99 -Wall -Wextra -Werror -Isrc/c -o /tmp/padel-stats-test-haptics tests/test_haptics.c src/c/haptics.c && /tmp/padel-stats-test-haptics && gcc -std=c99 -Wall -Wextra -Werror -Isrc/c -o /tmp/padel-stats-test-uiformat tests/test_ui_format.c src/c/ui_format.c src/c/scoring.c && /tmp/padel-stats-test-uiformat && gcc -std=c99 -Wall -Wextra -Werror -Isrc/c -o /tmp/padel-stats-test-storage tests/test_storage.c src/c/storage.c src/c/scoring.c && /tmp/padel-stats-test-storage && gcc -std=c99 -Wall -Wextra -Werror -Isrc/c -o /tmp/padel-stats-test-sync tests/test_sync.c src/c/sync.c src/c/storage.c src/c/scoring.c && /tmp/padel-stats-test-sync && gcc -std=c99 -Wall -Wextra -Werror -Isrc/c -o /tmp/padel-stats-test-wsettings tests/test_watch_settings.c src/c/watch_settings.c src/c/storage.c src/c/scoring.c src/c/haptics.c && /tmp/padel-stats-test-wsettings",
-    "test:js": "node --test tests/test_scoring.js tests/test_aggregate_stats.js tests/test_backup.js tests/test_pkjs_sync.js tests/test_pkjs_settings.js tests/test_config_page.js"
+    "test:js": "node --test tests/test_scoring.js tests/test_analytics.js tests/test_aggregate_stats.js tests/test_backup.js tests/test_pkjs_sync.js tests/test_pkjs_settings.js tests/test_config_page.js"
   },
   "dependencies": {},
   "pebble": {

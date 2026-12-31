@@ -774,6 +774,154 @@
       margin-top: 10px;
     }
 
+    /* Match Timeline */
+    .timeline-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .timeline-modes {
+      display: inline-flex;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 3px;
+    }
+
+    .timeline-mode-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .timeline-mode-btn.is-active {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+    }
+
+    .timeline-meta {
+      font-size: 11px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .timeline-chart-wrap {
+      width: 100%;
+      overflow: hidden;
+    }
+
+    .timeline-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .timeline-grid-line {
+      stroke: var(--border);
+      stroke-width: 1;
+      opacity: 0.65;
+    }
+
+    .timeline-zero-line {
+      stroke: var(--muted);
+      stroke-width: 1.25;
+      opacity: 0.85;
+    }
+
+    .timeline-set-divider {
+      stroke: var(--muted);
+      stroke-width: 1;
+      stroke-dasharray: 3 3;
+      opacity: 0.75;
+    }
+
+    .timeline-axis-label {
+      fill: var(--muted);
+      font-size: 10px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .timeline-set-label {
+      fill: var(--muted);
+      font-size: 9px;
+      font-weight: 700;
+    }
+
+    .timeline-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    .legend-pill {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .legend-pill.is-hidden {
+      opacity: 0.42;
+      color: var(--muted);
+    }
+
+    .legend-swatch {
+      width: 14px;
+      height: 0;
+      border-top: 2.5px solid var(--text);
+      display: inline-block;
+    }
+
+    .legend-swatch-dashed {
+      border-top-style: dashed;
+    }
+
+    .timeline-momentum-legend {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .timeline-momentum-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 600;
+    }
+
+    .timeline-momentum-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
     [hidden] {
       display: none !important;
     }
@@ -1175,9 +1323,23 @@
         activeMatchId: null,
         activeMatch: null,
         activeDetail: null,
+        timelineMode: 'net_diff',
+        timelineSeries: {
+          me: true,
+          partner: true,
+          team: true,
+          opponents: true
+        },
         selectedPartner: '',
         aggregateStats: null
       };
+
+      var TIMELINE_SERIES = [
+        { key: 'team', label: 'Our Team', color: 'var(--win)', width: 2.4, dashed: false },
+        { key: 'me', label: 'Me', color: 'var(--accent)', width: 1.8, dashed: false },
+        { key: 'partner', label: 'Partner', color: 'var(--warn)', width: 1.8, dashed: false },
+        { key: 'opponents', label: 'Opponents', color: 'var(--loss)', width: 2, dashed: true }
+      ];
 
       var settingsState = {
         loaded: false,
@@ -1438,6 +1600,405 @@
         if (confirmBox) confirmBox.hidden = true;
       }
 
+      function fmtSvgCoord(val) {
+        if (typeof val !== 'number' || !isFinite(val)) {
+          return '0';
+        }
+        return String(Math.round(val * 100) / 100);
+      }
+
+      function renderSetDividersSvg(timeline, xForPoint, padLeft, padTop, plotW, plotH) {
+        var boundaries = timeline && Array.isArray(timeline.set_boundaries) ? timeline.set_boundaries : [];
+        if (boundaries.length === 0) {
+          return '';
+        }
+        var parts = [];
+        var yBottom = padTop + plotH;
+        parts.push(
+          '<text class="timeline-set-label" x="' + fmtSvgCoord(padLeft + 3) + '" y="' + fmtSvgCoord(padTop - 6) + '" text-anchor="start">Set 1</text>'
+        );
+        var i;
+        for (i = 0; i < boundaries.length; i += 1) {
+          var b = boundaries[i];
+          var bx = xForPoint(b.point_index);
+          var label = b.is_super_tiebreak ? 'Super-Tiebreak' : ('Set ' + b.set_number);
+          var maxLabelX = padLeft + plotW - 4;
+          var textAnchor = bx > maxLabelX - 42 ? 'end' : 'start';
+          var labelX = textAnchor === 'end' ? (bx - 3) : (bx + 3);
+          parts.push(
+            '<line class="timeline-set-divider" x1="' + fmtSvgCoord(bx) + '" y1="' + fmtSvgCoord(padTop) +
+            '" x2="' + fmtSvgCoord(bx) + '" y2="' + fmtSvgCoord(yBottom) + '" />'
+          );
+          parts.push(
+            '<text class="timeline-set-label" x="' + fmtSvgCoord(labelX) + '" y="' + fmtSvgCoord(padTop - 6) +
+            '" text-anchor="' + textAnchor + '">' + escapeHtml(label) + '</text>'
+          );
+        }
+        return parts.join('');
+      }
+
+      function renderNetDiffSvg(timeline) {
+        var totalPts = timeline.total_points;
+        var W = 360;
+        var H = 190;
+        var padLeft = 36;
+        var padRight = 12;
+        var padTop = 22;
+        var padBottom = 24;
+        var plotW = W - padLeft - padRight;
+        var plotH = H - padTop - padBottom;
+
+        var nd = timeline.net_diff || {};
+        var minVal = -1;
+        var maxVal = 1;
+        var keys = ['me', 'partner', 'team', 'opponents'];
+        var k;
+        var idx;
+        for (k = 0; k < keys.length; k += 1) {
+          var arr = Array.isArray(nd[keys[k]]) ? nd[keys[k]] : [];
+          for (idx = 0; idx < arr.length; idx += 1) {
+            if (arr[idx] < minVal) minVal = arr[idx];
+            if (arr[idx] > maxVal) maxVal = arr[idx];
+          }
+        }
+        var span = maxVal - minVal;
+
+        function xForPoint(ptIdx) {
+          return padLeft + (ptIdx / totalPts) * plotW;
+        }
+        function yForVal(val) {
+          return padTop + ((maxVal - val) / span) * plotH;
+        }
+
+        var yTop = padTop;
+        var yZero = yForVal(0);
+        var yBottom = padTop + plotH;
+
+        var parts = [];
+        // Horizontal grid lines (top, bottom) + 0 baseline
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yTop) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yTop) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yBottom) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yBottom) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-zero-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yZero) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yZero) + '" />'
+        );
+
+        // Y-axis labels
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yTop + 3) +
+          '" text-anchor="end">' + formatNetDiff(maxVal) + '</text>'
+        );
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yZero + 3) +
+          '" text-anchor="end">0</text>'
+        );
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yBottom + 3) +
+          '" text-anchor="end">' + formatNetDiff(minVal) + '</text>'
+        );
+
+        // X-axis labels
+        var xLabelY = H - 6;
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft) + '" y="' + fmtSvgCoord(xLabelY) + '" text-anchor="start">0</text>'
+        );
+        if (totalPts >= 4) {
+          var midPt = Math.round(totalPts / 2);
+          parts.push(
+            '<text class="timeline-axis-label" x="' + fmtSvgCoord(xForPoint(midPt)) + '" y="' + fmtSvgCoord(xLabelY) +
+            '" text-anchor="middle">Pt ' + midPt + '</text>'
+          );
+        }
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft + plotW) + '" y="' + fmtSvgCoord(xLabelY) +
+          '" text-anchor="end">' + totalPts + (totalPts === 1 ? ' pt' : ' pts') + '</text>'
+        );
+
+        // Set boundary dividers
+        parts.push(renderSetDividersSvg(timeline, xForPoint, padLeft, padTop, plotW, plotH));
+
+        // Draw visible series (Me, Partner, Opponents, then Our Team on top)
+        var drawOrder = [
+          TIMELINE_SERIES[1],
+          TIMELINE_SERIES[2],
+          TIMELINE_SERIES[3],
+          TIMELINE_SERIES[0]
+        ];
+        var sIdx;
+        for (sIdx = 0; sIdx < drawOrder.length; sIdx += 1) {
+          var s = drawOrder[sIdx];
+          if (!state.timelineSeries[s.key]) {
+            continue;
+          }
+          var seriesVals = Array.isArray(nd[s.key]) ? nd[s.key] : [];
+          if (seriesVals.length === 0) {
+            continue;
+          }
+          var coords = [fmtSvgCoord(xForPoint(0)) + ',' + fmtSvgCoord(yZero)];
+          for (idx = 0; idx < seriesVals.length; idx += 1) {
+            coords.push(fmtSvgCoord(xForPoint(idx + 1)) + ',' + fmtSvgCoord(yForVal(seriesVals[idx])));
+          }
+          var dashAttr = s.dashed ? ' stroke-dasharray="5 3"' : '';
+          parts.push(
+            '<polyline data-series="' + s.key + '" fill="none" stroke="' + s.color +
+            '" stroke-width="' + s.width + '"' + dashAttr +
+            ' stroke-linecap="round" stroke-linejoin="round" points="' + coords.join(' ') + '" />'
+          );
+          var endX = xForPoint(seriesVals.length);
+          var endY = yForVal(seriesVals[seriesVals.length - 1]);
+          parts.push(
+            '<circle data-series-end="' + s.key + '" cx="' + fmtSvgCoord(endX) +
+            '" cy="' + fmtSvgCoord(endY) + '" r="2.6" fill="' + s.color + '" />'
+          );
+        }
+
+        return (
+          '<svg class="timeline-svg" viewBox="0 0 ' + W + ' ' + H +
+          '" role="img" aria-label="Match Timeline Net Differential chart">' +
+            parts.join('') +
+          '</svg>'
+        );
+      }
+
+      function renderMomentumSvg(timeline) {
+        var totalPts = timeline.total_points;
+        var momentum = Array.isArray(timeline.momentum) ? timeline.momentum : [];
+        var W = 360;
+        var H = 190;
+        var padLeft = 36;
+        var padRight = 12;
+        var padTop = 22;
+        var padBottom = 24;
+        var plotW = W - padLeft - padRight;
+        var plotH = H - padTop - padBottom;
+
+        function xForPoint(ptIdx) {
+          return padLeft + (ptIdx / totalPts) * plotW;
+        }
+        function yForVal(val) {
+          return padTop + ((100 - val) / 200) * plotH;
+        }
+
+        var yTop = padTop;
+        var yMidPos = yForVal(50);
+        var yZero = yForVal(0);
+        var yMidNeg = yForVal(-50);
+        var yBottom = padTop + plotH;
+
+        var parts = [];
+        // Grid lines (+100, +50, -50, -100) + 0 centerline
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yTop) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yTop) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yMidPos) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yMidPos) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yMidNeg) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yMidNeg) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yBottom) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yBottom) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-zero-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yZero) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yZero) + '" />'
+        );
+
+        // Y-axis labels (+100, 0, -100)
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yTop + 3) +
+          '" text-anchor="end">+100</text>'
+        );
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yZero + 3) +
+          '" text-anchor="end">0</text>'
+        );
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yBottom + 3) +
+          '" text-anchor="end">-100</text>'
+        );
+
+        // X-axis labels
+        var xLabelY = H - 6;
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft) + '" y="' + fmtSvgCoord(xLabelY) + '" text-anchor="start">0</text>'
+        );
+        if (totalPts >= 4) {
+          var midPt = Math.round(totalPts / 2);
+          parts.push(
+            '<text class="timeline-axis-label" x="' + fmtSvgCoord(xForPoint(midPt)) + '" y="' + fmtSvgCoord(xLabelY) +
+            '" text-anchor="middle">Pt ' + midPt + '</text>'
+          );
+        }
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft + plotW) + '" y="' + fmtSvgCoord(xLabelY) +
+          '" text-anchor="end">' + totalPts + (totalPts === 1 ? ' pt' : ' pts') + '</text>'
+        );
+
+        // Set boundary dividers
+        parts.push(renderSetDividersSvg(timeline, xForPoint, padLeft, padTop, plotW, plotH));
+
+        // Split EMA wave around 0 centerline into Our Team (>= 0) and Opponents (<= 0) segments
+        var posAreaCmds = [];
+        var negAreaCmds = [];
+        var posLineCmds = [];
+        var negLineCmds = [];
+
+        function pushSegment(isPos, xA, yA, xB, yB) {
+          var sxA = fmtSvgCoord(xA);
+          var syA = fmtSvgCoord(yA);
+          var sxB = fmtSvgCoord(xB);
+          var syB = fmtSvgCoord(yB);
+          var syZ = fmtSvgCoord(yZero);
+          var areaD = 'M' + sxA + ' ' + syZ + 'L' + sxA + ' ' + syA + 'L' + sxB + ' ' + syB + 'L' + sxB + ' ' + syZ + 'Z';
+          var lineD = 'M' + sxA + ' ' + syA + 'L' + sxB + ' ' + syB;
+          if (isPos) {
+            posAreaCmds.push(areaD);
+            posLineCmds.push(lineD);
+          } else {
+            negAreaCmds.push(areaD);
+            negLineCmds.push(lineD);
+          }
+        }
+
+        var prevX = xForPoint(0);
+        var prevV = 0;
+        var prevY = yZero;
+        var i;
+        for (i = 0; i < momentum.length; i += 1) {
+          var curX = xForPoint(i + 1);
+          var curV = momentum[i];
+          var curY = yForVal(curV);
+
+          if (prevV >= 0 && curV >= 0) {
+            pushSegment(true, prevX, prevY, curX, curY);
+          } else if (prevV <= 0 && curV <= 0) {
+            pushSegment(false, prevX, prevY, curX, curY);
+          } else {
+            var denom = Math.abs(prevV) + Math.abs(curV);
+            var frac = denom > 0 ? (Math.abs(prevV) / denom) : 0.5;
+            var crossX = prevX + frac * (curX - prevX);
+            if (prevV > 0) {
+              pushSegment(true, prevX, prevY, crossX, yZero);
+              pushSegment(false, crossX, yZero, curX, curY);
+            } else {
+              pushSegment(false, prevX, prevY, crossX, yZero);
+              pushSegment(true, crossX, yZero, curX, curY);
+            }
+          }
+
+          prevX = curX;
+          prevV = curV;
+          prevY = curY;
+        }
+
+        if (posAreaCmds.length > 0) {
+          parts.push(
+            '<path data-momentum-area="our_team" fill="var(--win)" fill-opacity="0.18" d="' +
+            posAreaCmds.join('') + '" />'
+          );
+        }
+        if (negAreaCmds.length > 0) {
+          parts.push(
+            '<path data-momentum-area="opponents" fill="var(--loss)" fill-opacity="0.18" d="' +
+            negAreaCmds.join('') + '" />'
+          );
+        }
+        if (posLineCmds.length > 0) {
+          parts.push(
+            '<path data-momentum-side="our_team" fill="none" stroke="var(--win)" stroke-width="2.2"' +
+            ' stroke-linecap="round" stroke-linejoin="round" d="' + posLineCmds.join('') + '" />'
+          );
+        }
+        if (negLineCmds.length > 0) {
+          parts.push(
+            '<path data-momentum-side="opponents" fill="none" stroke="var(--loss)" stroke-width="2.2"' +
+            ' stroke-linecap="round" stroke-linejoin="round" d="' + negLineCmds.join('') + '" />'
+          );
+        }
+
+        if (momentum.length > 0) {
+          var lastVal = momentum[momentum.length - 1];
+          var dotColor = lastVal > 0 ? 'var(--win)' : (lastVal < 0 ? 'var(--loss)' : 'var(--muted)');
+          parts.push(
+            '<circle data-momentum-end="true" cx="' + fmtSvgCoord(xForPoint(momentum.length)) +
+            '" cy="' + fmtSvgCoord(yForVal(lastVal)) + '" r="2.8" fill="' + dotColor + '" />'
+          );
+        }
+
+        return (
+          '<svg class="timeline-svg" viewBox="0 0 ' + W + ' ' + H +
+          '" role="img" aria-label="Match Timeline Momentum chart">' +
+            parts.join('') +
+          '</svg>'
+        );
+      }
+
+      function renderTimelineCard(detail) {
+        var timeline = detail && detail.analytics && detail.analytics.timeline
+          ? detail.analytics.timeline
+          : null;
+        if (!timeline || !timeline.total_points || timeline.total_points <= 0) {
+          return '';
+        }
+
+        var mode = state.timelineMode === 'momentum' ? 'momentum' : 'net_diff';
+        var switcherHtml =
+          '<div class="timeline-modes" role="group" aria-label="Match Timeline view">' +
+            '<button type="button" class="timeline-mode-btn' + (mode === 'net_diff' ? ' is-active' : '') +
+              '" data-timeline-mode="net_diff" aria-pressed="' + (mode === 'net_diff' ? 'true' : 'false') + '">Net Differential</button>' +
+            '<button type="button" class="timeline-mode-btn' + (mode === 'momentum' ? ' is-active' : '') +
+              '" data-timeline-mode="momentum" aria-pressed="' + (mode === 'momentum' ? 'true' : 'false') + '">Momentum</button>' +
+          '</div>';
+
+        var chartHtml = mode === 'momentum' ? renderMomentumSvg(timeline) : renderNetDiffSvg(timeline);
+        var legendHtml;
+        if (mode === 'momentum') {
+          legendHtml =
+            '<div class="timeline-momentum-legend">' +
+              '<span class="timeline-momentum-tag"><span class="timeline-momentum-dot" style="background:var(--win)"></span>Our Team (+100)</span>' +
+              '<span class="timeline-momentum-tag"><span class="timeline-momentum-dot" style="background:var(--loss)"></span>Opponents (-100)</span>' +
+            '</div>';
+        } else {
+          legendHtml =
+            '<div class="timeline-legend">' +
+              TIMELINE_SERIES.map(function (s) {
+                var visible = Boolean(state.timelineSeries[s.key]);
+                var swatchCls = s.dashed ? 'legend-swatch legend-swatch-dashed' : 'legend-swatch';
+                return (
+                  '<button type="button" class="legend-pill' + (visible ? '' : ' is-hidden') +
+                    '" data-timeline-series="' + s.key + '" aria-pressed="' + (visible ? 'true' : 'false') + '">' +
+                    '<span class="' + swatchCls + '" style="border-top-color:' + s.color + '"></span>' +
+                    '<span>' + escapeHtml(s.label) + '</span>' +
+                  '</button>'
+                );
+              }).join('') +
+            '</div>';
+        }
+
+        return (
+          '<h2 class="section-title">Match Timeline</h2>' +
+          '<div class="card timeline-card" data-timeline-active-mode="' + mode + '">' +
+            '<div class="timeline-header">' +
+              switcherHtml +
+              '<span class="timeline-meta">' + timeline.total_points + (timeline.total_points === 1 ? ' pt' : ' pts') + '</span>' +
+            '</div>' +
+            '<div class="timeline-chart-wrap">' + chartHtml + '</div>' +
+            legendHtml +
+          '</div>'
+        );
+      }
+
       function renderDetail(match, detail) {
         var contentEl = document.getElementById('detail-content');
         var subtitleEl = document.getElementById('detail-subtitle');
@@ -1541,6 +2102,7 @@
           '</div>' +
           '<h2 class="section-title">Overall Match Stats</h2>' +
           '<div class="card">' + renderStatsTable(detail.state.stats, detail.net_diff) + '</div>' +
+          renderTimelineCard(detail) +
           '<h2 class="section-title">Per-Set Breakdown</h2>' +
           perSetHtml +
           '<details class="progression-disclosure">' +
@@ -1982,6 +2544,13 @@
       function openMatchDetail(matchId) {
         var id = Number(matchId);
         state.activeMatchId = id;
+        state.timelineMode = 'net_diff';
+        state.timelineSeries = {
+          me: true,
+          partner: true,
+          team: true,
+          opponents: true
+        };
         setStatusText('Loading Match Detail...');
         return sendToPkjs({ type: 'get_match_detail', match_id: id }).then(function (reply) {
           if (!reply || !reply.ok) {
@@ -2316,6 +2885,36 @@
               if (target.getAttribute && target.getAttribute('data-match-id')) {
                 openMatchDetail(target.getAttribute('data-match-id'));
                 return;
+              }
+              target = target.parentNode;
+            }
+          });
+        }
+
+        var detailContent = document.getElementById('detail-content');
+        if (detailContent) {
+          detailContent.addEventListener('click', function (event) {
+            var target = event && event.target;
+            while (target && target !== detailContent) {
+              if (target.getAttribute) {
+                var modeAttr = target.getAttribute('data-timeline-mode');
+                if (modeAttr === 'net_diff' || modeAttr === 'momentum') {
+                  if (state.timelineMode !== modeAttr) {
+                    state.timelineMode = modeAttr;
+                    if (state.activeMatch && state.activeDetail) {
+                      renderDetail(state.activeMatch, state.activeDetail);
+                    }
+                  }
+                  return;
+                }
+                var seriesAttr = target.getAttribute('data-timeline-series');
+                if (seriesAttr && Object.prototype.hasOwnProperty.call(state.timelineSeries, seriesAttr)) {
+                  state.timelineSeries[seriesAttr] = !state.timelineSeries[seriesAttr];
+                  if (state.activeMatch && state.activeDetail) {
+                    renderDetail(state.activeMatch, state.activeDetail);
+                  }
+                  return;
+                }
               }
               target = target.parentNode;
             }
