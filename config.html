@@ -922,6 +922,249 @@
       display: inline-block;
     }
 
+    /* Coaching Cards (Match Profile & Flow, Clutch Performance) */
+    .coaching-section {
+      padding-top: 12px;
+      margin-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .coaching-section:first-child {
+      padding-top: 0;
+      margin-top: 0;
+      border-top: none;
+    }
+
+    .coaching-subhead {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+
+    .coaching-subtitle {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .coaching-note {
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .split-bar-svg {
+      width: 100%;
+      height: 18px;
+      display: block;
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--surface-alt);
+    }
+
+    .split-legend {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 10px;
+      margin-top: 8px;
+    }
+
+    .split-legend-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      min-width: 0;
+    }
+
+    .split-legend-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text);
+      min-width: 0;
+    }
+
+    .split-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+
+    .split-legend-val {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      font-weight: 600;
+    }
+
+    .workload-bar {
+      display: flex;
+      height: 10px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--surface-alt);
+      margin-bottom: 6px;
+    }
+
+    .workload-bar-me {
+      background: var(--accent);
+    }
+
+    .workload-bar-partner {
+      background: var(--warn);
+    }
+
+    .workload-summary {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      margin-bottom: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .fade-delta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      margin-top: 8px;
+      margin-bottom: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .clutch-headline {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .clutch-record-val {
+      font-size: 18px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .outcome-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .outcome-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .outcome-chip-win {
+      border-color: var(--win-border);
+      background: var(--win-bg);
+      color: var(--win);
+    }
+
+    .outcome-chip-loss {
+      border-color: var(--loss-border);
+      background: var(--loss-bg);
+      color: var(--loss);
+    }
+
+    .tb-split-block {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+
+    .tb-split-block:last-child {
+      margin-bottom: 0;
+    }
+
+    .tb-split-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tb-net-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .coaching-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .coaching-table th,
+    .coaching-table td {
+      padding: 6px 4px;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+    }
+
+    .coaching-table th:first-child,
+    .coaching-table td:first-child {
+      text-align: left;
+    }
+
+    .coaching-table th {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .coaching-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    .coaching-table tr.team-row td {
+      font-weight: 700;
+    }
+
+    .coaching-footnote {
+      font-size: 11px;
+      color: var(--muted);
+      margin: 6px 0 0;
+    }
+
     [hidden] {
       display: none !important;
     }
@@ -2131,6 +2374,334 @@
         );
       }
 
+      function formatPctOrDash(pct) {
+        if (pct === null || pct === undefined || !isFinite(Number(pct))) {
+          return '--';
+        }
+        return Number(pct).toFixed(1) + '%';
+      }
+
+      function formatSignedPp(val) {
+        if (val === null || val === undefined || !isFinite(Number(val))) {
+          return '--';
+        }
+        var n = Number(val);
+        var fixed = n.toFixed(1);
+        return (n > 0 ? '+' : '') + fixed + ' pp';
+      }
+
+      function formatRatioPct(num, den, pct) {
+        if (!den || den <= 0 || pct === null || pct === undefined) {
+          return '--';
+        }
+        return num + '/' + den + ' (' + formatPctOrDash(pct) + ')';
+      }
+
+      function renderPointEndingSplitSvg(split) {
+        var W = 320;
+        var H = 18;
+        var total = split && split.total_points ? split.total_points : 0;
+        var segments = [
+          { key: 'our_winners', count: split.our_winners.count, color: 'var(--win)' },
+          { key: 'opponents_unforced_errors', count: split.opponents_unforced_errors.count, color: 'var(--accent)' },
+          { key: 'our_unforced_errors', count: split.our_unforced_errors.count, color: 'var(--warn)' },
+          { key: 'opponents_winners', count: split.opponents_winners.count, color: 'var(--loss)' }
+        ];
+        var rects = [];
+        var x = 0;
+        var i;
+        if (total > 0) {
+          for (i = 0; i < segments.length; i += 1) {
+            var seg = segments[i];
+            if (seg.count <= 0) {
+              continue;
+            }
+            var w = (seg.count / total) * W;
+            if (x + w > W) {
+              w = W - x;
+            }
+            rects.push(
+              '<rect data-split-segment="' + seg.key + '" x="' + fmtSvgCoord(x) + '" y="0" width="' +
+              fmtSvgCoord(w) + '" height="' + H + '" fill="' + seg.color + '" />'
+            );
+            x += w;
+          }
+        }
+        return (
+          '<svg class="split-bar-svg" viewBox="0 0 ' + W + ' ' + H +
+          '" preserveAspectRatio="none" role="img" aria-label="Point-Ending Split bar">' +
+            rects.join('') +
+          '</svg>'
+        );
+      }
+
+      function renderMatchProfileCard(detail) {
+        var profile = detail && detail.analytics && detail.analytics.profile
+          ? detail.analytics.profile
+          : null;
+        if (!profile || !profile.point_ending_split || profile.point_ending_split.total_points <= 0) {
+          return '';
+        }
+
+        var split = profile.point_ending_split;
+        var wl = profile.workload;
+        var fade = profile.set_fade;
+        var mr = profile.mental_reset;
+
+        var splitLegendItems = [
+          { label: 'Our Winners', color: 'var(--win)', bucket: split.our_winners },
+          { label: 'Opponents Unforced Errors', color: 'var(--accent)', bucket: split.opponents_unforced_errors },
+          { label: 'Our Unforced Errors', color: 'var(--warn)', bucket: split.our_unforced_errors },
+          { label: 'Opponents Winners', color: 'var(--loss)', bucket: split.opponents_winners }
+        ];
+        var splitLegendHtml = splitLegendItems.map(function (item) {
+          return (
+            '<div class="split-legend-item">' +
+              '<span class="split-legend-label"><span class="split-dot" style="background:' + item.color + '"></span>' +
+              '<span>' + escapeHtml(item.label) + '</span></span>' +
+              '<span class="split-legend-val">' + item.bucket.count + ' (' + formatPctOrDash(item.bucket.pct) + ')</span>' +
+            '</div>'
+          );
+        }).join('');
+
+        var workloadBarHtml = '';
+        if (wl.team_decisive > 0) {
+          workloadBarHtml =
+            '<div class="workload-bar">' +
+              '<div class="workload-bar-me" style="width:' + fmtSvgCoord(wl.me_share_pct) + '%"></div>' +
+              '<div class="workload-bar-partner" style="width:' + fmtSvgCoord(wl.partner_share_pct) + '%"></div>' +
+            '</div>';
+        }
+
+        var meShareText = wl.team_decisive > 0 ? formatPctOrDash(wl.me_share_pct) : '--';
+        var partnerShareText = wl.team_decisive > 0 ? formatPctOrDash(wl.partner_share_pct) : '--';
+        var teamShareText = wl.team_decisive > 0 ? '100.0%' : '--';
+
+        var setFadeHtml = '';
+        if (fade && Array.isArray(fade.sets) && fade.sets.length >= 2 && fade.delta) {
+          var d = fade.delta;
+          var toLabel = 'Set ' + d.to_set + (d.to_is_super_tiebreak ? ' (Super-Tiebreak)' : '');
+          var wDeltaCls = d.winner_pct_delta > 0 ? 'net-pos' : (d.winner_pct_delta < 0 ? 'net-neg' : 'net-zero');
+          var ueDeltaCls = d.unforced_error_pct_delta < 0 ? 'net-pos' : (d.unforced_error_pct_delta > 0 ? 'net-neg' : 'net-zero');
+          var setRowsHtml = fade.sets.map(function (sf) {
+            var sLabel = 'Set ' + sf.set_number + (sf.is_super_tiebreak ? ' (Super-Tiebreak)' : '');
+            return (
+              '<tr>' +
+                '<td>' + escapeHtml(sLabel) + '</td>' +
+                '<td>' + formatPctOrDash(sf.winner_pct) + '</td>' +
+                '<td>' + formatPctOrDash(sf.unforced_error_pct) + '</td>' +
+                '<td>' + sf.total_points + '</td>' +
+              '</tr>'
+            );
+          }).join('');
+
+          setFadeHtml =
+            '<div class="fade-delta-bar">' +
+              '<span><strong>Set ' + d.from_set + ' → ' + escapeHtml(toLabel) + '</strong></span>' +
+              '<span>Winner % <strong class="' + wDeltaCls + '">' + formatSignedPp(d.winner_pct_delta) + '</strong>' +
+              ' · Unforced Error % <strong class="' + ueDeltaCls + '">' + formatSignedPp(d.unforced_error_pct_delta) + '</strong></span>' +
+            '</div>' +
+            '<table class="coaching-table">' +
+              '<thead><tr><th>Set</th><th>Winner %</th><th>Unforced Error %</th><th>Points</th></tr></thead>' +
+              '<tbody>' + setRowsHtml + '</tbody>' +
+            '</table>';
+        } else {
+          setFadeHtml = '<p class="coaching-footnote">Play 2+ Sets to compare per-Set Winner % and Unforced Error % fade.</p>';
+        }
+
+        var teamBounceText = formatRatioPct(mr.team.bounce_back_won, mr.team.eligible_points, mr.team.bounce_back_pct);
+        var teamB2bText = formatRatioPct(mr.team.back_to_back_ue, mr.team.eligible_points, mr.team.back_to_back_ue_pct);
+        var meBounceText = formatRatioPct(mr.me.bounce_back_won, mr.me.eligible_points, mr.me.bounce_back_pct);
+        var meB2bText = formatRatioPct(mr.me.back_to_back_ue, mr.me.eligible_points, mr.me.back_to_back_ue_pct);
+
+        return (
+          '<h2 class="section-title">Match Profile &amp; Flow</h2>' +
+          '<div class="card coaching-card" data-coaching-card="profile">' +
+            '<div class="coaching-section">' +
+              '<div class="coaching-subhead">' +
+                '<span class="coaching-subtitle">Point-Ending Split</span>' +
+                '<span class="coaching-note">Unforced Error Share: ' + formatPctOrDash(split.total_unforced_errors.pct) +
+                  ' (' + split.total_unforced_errors.count + '/' + split.total_points + ')</span>' +
+              '</div>' +
+              renderPointEndingSplitSvg(split) +
+              '<div class="split-legend">' + splitLegendHtml + '</div>' +
+            '</div>' +
+            '<div class="coaching-section">' +
+              '<div class="coaching-subhead">' +
+                '<span class="coaching-subtitle">Workload &amp; Set Fade</span>' +
+                '<span class="coaching-note">Our Team Decisive Outcomes: ' + wl.team_decisive + '</span>' +
+              '</div>' +
+              workloadBarHtml +
+              '<div class="workload-summary">' +
+                '<span>Me: <strong data-workload-share="me">' + meShareText + '</strong> (' + wl.me_decisive + ')</span>' +
+                '<span>Partner: <strong data-workload-share="partner">' + partnerShareText + '</strong> (' + wl.partner_decisive + ')</span>' +
+              '</div>' +
+              '<table class="coaching-table">' +
+                '<thead><tr><th>Player</th><th>Winner %</th><th>Unforced Error %</th><th>Workload Share</th></tr></thead>' +
+                '<tbody>' +
+                  '<tr><td>Me</td><td>' + formatPctOrDash(wl.me.winner_pct) + '</td><td>' + formatPctOrDash(wl.me.unforced_error_pct) + '</td><td>' + meShareText + '</td></tr>' +
+                  '<tr><td>Partner</td><td>' + formatPctOrDash(wl.partner.winner_pct) + '</td><td>' + formatPctOrDash(wl.partner.unforced_error_pct) + '</td><td>' + partnerShareText + '</td></tr>' +
+                  '<tr class="team-row"><td>Our Team</td><td>' + formatPctOrDash(wl.team.winner_pct) + '</td><td>' + formatPctOrDash(wl.team.unforced_error_pct) + '</td><td>' + teamShareText + '</td></tr>' +
+                '</tbody>' +
+              '</table>' +
+              setFadeHtml +
+            '</div>' +
+            '<div class="coaching-section">' +
+              '<div class="coaching-subhead">' +
+                '<span class="coaching-subtitle">Mental Reset</span>' +
+                '<span class="coaching-note">Within-Set recovery</span>' +
+              '</div>' +
+              '<table class="coaching-table">' +
+                '<thead><tr><th>Scope</th><th>Bounce-Back Rate</th><th>Back-to-Back Unforced Errors</th></tr></thead>' +
+                '<tbody>' +
+                  '<tr class="team-row"><td>Our Team</td><td data-mental-reset="team-bounce">' + teamBounceText + '</td><td data-mental-reset="team-b2b">' + teamB2bText + '</td></tr>' +
+                  '<tr><td>Me</td><td data-mental-reset="me-bounce">' + meBounceText + '</td><td data-mental-reset="me-b2b">' + meB2bText + '</td></tr>' +
+                '</tbody>' +
+              '</table>' +
+              '<p class="coaching-footnote">Resets at Set boundaries; excludes the final Point of each Set or Match.</p>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderOutcomeAttributionChips(outcomes, emptyText) {
+        var chips = [];
+        var i;
+        if (Array.isArray(outcomes)) {
+          for (i = 0; i < outcomes.length; i += 1) {
+            var count = outcomes[i] || 0;
+            if (count <= 0) {
+              continue;
+            }
+            var isWinOutcome = i <= 2;
+            var cls = isWinOutcome ? 'outcome-chip outcome-chip-win' : 'outcome-chip outcome-chip-loss';
+            var label = OUTCOME_LABELS[i] || 'Point';
+            chips.push('<span class="' + cls + '">' + escapeHtml(label) + ': ' + count + '</span>');
+          }
+        }
+        if (chips.length === 0) {
+          return '<span class="coaching-note">' + escapeHtml(emptyText) + '</span>';
+        }
+        return '<div class="outcome-chips">' + chips.join('') + '</div>';
+      }
+
+      function renderTiebreakSplitBlock(title, bucket) {
+        if (!bucket || bucket.points_played <= 0) {
+          return '';
+        }
+        var recordPart = bucket.finished > 0
+          ? ('W-L: ' + bucket.won + '-' + bucket.lost + ' · ')
+          : '';
+        var nd = bucket.net_diff || { me: 0, partner: 0, team: 0, opponents: 0 };
+        return (
+          '<div class="tb-split-block">' +
+            '<div class="tb-split-head">' +
+              '<span>' + escapeHtml(title) + '</span>' +
+              '<span>' + recordPart + 'Points ' + bucket.points_won + '-' + bucket.points_lost +
+                ' (' + formatPctOrDash(bucket.point_win_pct) + ')</span>' +
+            '</div>' +
+            '<div class="tb-net-row">' +
+              '<span>Our Team: <strong class="' + netDiffClass(nd.team) + '">' + formatNetDiff(nd.team) + '</strong></span>' +
+              '<span>Me: <strong class="' + netDiffClass(nd.me) + '">' + formatNetDiff(nd.me) + '</strong></span>' +
+              '<span>Partner: <strong class="' + netDiffClass(nd.partner) + '">' + formatNetDiff(nd.partner) + '</strong></span>' +
+              '<span>Opponents: <strong class="' + netDiffClass(nd.opponents) + '">' + formatNetDiff(nd.opponents) + '</strong></span>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderClutchCard(detail) {
+        var clutch = detail && detail.analytics && detail.analytics.clutch
+          ? detail.analytics.clutch
+          : null;
+        if (!clutch || !detail.total_points || detail.total_points <= 0) {
+          return '';
+        }
+
+        var isAdvantage = clutch.deuce_rule === 1;
+        var deuceTitle = isAdvantage ? 'Advantage Deuce Record' : 'Golden Point Record';
+        var deuceBucket = isAdvantage ? clutch.advantage_deuce : clutch.golden_point;
+        var deuceEmpty = isAdvantage ? 'No Advantage deuce Points played.' : 'No Golden Points played.';
+        var deuceRecordText = deuceBucket.total > 0
+          ? (deuceBucket.won + '-' + deuceBucket.lost + ' (' + formatPctOrDash(deuceBucket.win_pct) + ')')
+          : '0-0 (--)';
+
+        var cs = clutch.conversion_and_saves;
+        var tb = clutch.tiebreaks;
+        var tbSectionHtml = '';
+        if (tb && tb.combined && tb.combined.has_any) {
+          tbSectionHtml =
+            '<div class="coaching-section">' +
+              '<div class="coaching-subhead">' +
+                '<span class="coaching-subtitle">Tiebreak &amp; Super-Tiebreak Splits</span>' +
+                '<span class="coaching-note">' + tb.combined.points_played + ' pts</span>' +
+              '</div>' +
+              renderTiebreakSplitBlock('Tiebreak', tb.tiebreak) +
+              renderTiebreakSplitBlock('Super-Tiebreak', tb.super_tiebreak) +
+            '</div>';
+        }
+
+        var hasClutch = clutch.total_clutch_points > 0;
+        var hasNeutral = clutch.total_neutral_points > 0;
+        function renderNetCell(val, hasPoints) {
+          if (!hasPoints) {
+            return '<td class="net-zero">--</td>';
+          }
+          return '<td class="' + netDiffClass(val) + '">' + formatNetDiff(val) + '</td>';
+        }
+
+        var cnd = clutch.clutch_net_diff;
+        var nnd = clutch.neutral_net_diff;
+        var emptyAttr = hasClutch ? '' : ' data-clutch-empty="true"';
+
+        return (
+          '<h2 class="section-title">Clutch Performance</h2>' +
+          '<div class="card coaching-card" data-coaching-card="clutch"' + emptyAttr + '>' +
+            '<div class="coaching-section">' +
+              '<div class="clutch-headline">' +
+                '<span class="coaching-subtitle">' + escapeHtml(deuceTitle) + '</span>' +
+                '<span class="clutch-record-val">' + escapeHtml(deuceRecordText) + '</span>' +
+              '</div>' +
+              renderOutcomeAttributionChips(deuceBucket.outcomes, deuceEmpty) +
+            '</div>' +
+            '<div class="coaching-section">' +
+              '<div class="coaching-subhead">' +
+                '<span class="coaching-subtitle">Pressure Conversion &amp; Saves</span>' +
+                '<span class="coaching-note">Clutch Points: ' + clutch.total_clutch_points +
+                  (hasClutch ? (' (' + formatPctOrDash(clutch.clutch_win_pct) + ' won)') : '') + '</span>' +
+              '</div>' +
+              '<table class="coaching-table">' +
+                '<thead><tr><th>Situation</th><th>Converted</th><th>Saved</th></tr></thead>' +
+                '<tbody>' +
+                  '<tr><td>Game Points</td><td>' + formatRatioPct(cs.game_points.converted, cs.game_points.opportunities, cs.game_points.conversion_pct) +
+                    '</td><td>' + formatRatioPct(cs.game_points.saved, cs.game_points.faced, cs.game_points.save_pct) + '</td></tr>' +
+                  '<tr><td>Set Points</td><td>' + formatRatioPct(cs.set_points.converted, cs.set_points.opportunities, cs.set_points.conversion_pct) +
+                    '</td><td>' + formatRatioPct(cs.set_points.saved, cs.set_points.faced, cs.set_points.save_pct) + '</td></tr>' +
+                  '<tr><td>Match Points</td><td>' + formatRatioPct(cs.match_points.converted, cs.match_points.opportunities, cs.match_points.conversion_pct) +
+                    '</td><td>' + formatRatioPct(cs.match_points.saved, cs.match_points.faced, cs.match_points.save_pct) + '</td></tr>' +
+                '</tbody>' +
+              '</table>' +
+            '</div>' +
+            tbSectionHtml +
+            '<div class="coaching-section">' +
+              '<div class="coaching-subhead">' +
+                '<span class="coaching-subtitle">Clutch Point vs. Neutral Net Differential</span>' +
+                '<span class="coaching-note">' + clutch.total_clutch_points + ' clutch · ' + clutch.total_neutral_points + ' neutral</span>' +
+              '</div>' +
+              '<table class="coaching-table">' +
+                '<thead><tr><th>Player</th><th>Clutch Point Net Differential</th><th>Neutral Net Differential</th></tr></thead>' +
+                '<tbody>' +
+                  '<tr class="coaching-row"><td>Me</td>' + renderNetCell(cnd.me, hasClutch) + renderNetCell(nnd.me, hasNeutral) + '</tr>' +
+                  '<tr class="coaching-row"><td>Partner</td>' + renderNetCell(cnd.partner, hasClutch) + renderNetCell(nnd.partner, hasNeutral) + '</tr>' +
+                  '<tr class="coaching-row"><td>Opponents</td>' + renderNetCell(cnd.opponents, hasClutch) + renderNetCell(nnd.opponents, hasNeutral) + '</tr>' +
+                  '<tr class="coaching-row team-row"><td>Our Team</td>' + renderNetCell(cnd.team, hasClutch) + renderNetCell(nnd.team, hasNeutral) + '</tr>' +
+                '</tbody>' +
+              '</table>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
       function renderDetail(match, detail) {
         var contentEl = document.getElementById('detail-content');
         var subtitleEl = document.getElementById('detail-subtitle');
@@ -2235,6 +2806,8 @@
           '<h2 class="section-title">Overall Match Stats</h2>' +
           '<div class="card">' + renderStatsTable(detail.state.stats, detail.net_diff) + '</div>' +
           renderTimelineCard(detail) +
+          renderMatchProfileCard(detail) +
+          renderClutchCard(detail) +
           '<h2 class="section-title">Per-Set Breakdown</h2>' +
           perSetHtml +
           '<details class="progression-disclosure">' +

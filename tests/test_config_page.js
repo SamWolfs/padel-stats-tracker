@@ -2056,3 +2056,176 @@ test('config.html renders valid non-NaN SVG coordinates for 1-point, single-set,
   }
 });
 
+test('config.html renders Match Profile & Flow and Clutch Performance cards between Match Timeline and Per-Set Breakdown with inline SVG split bar and coaching metrics', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // 3-set Super-Tiebreak Golden Point match:
+  // Set 1: 7-6 (includes a Golden Point won by ME_WINNER + a ME_UE -> ME_WINNER bounce-back + a 7-5 Tiebreak)
+  const history = [];
+  // Game 1 (1-0): 3x ME_WINNER, 2x OPP_WINNER, 1x ME_UE -> 40-40, then ME_WINNER (Golden Point won + bounce-back!)
+  history.push(O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.OPP_WINNER, O.OPP_WINNER, O.ME_UE, O.ME_WINNER);
+  // Game 2 (1-1): 4x OPP_WINNER
+  history.push(O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER);
+  // Games 3-12 (to 6-6): alternate 4x PARTNER_WINNER (Our Team) and 4x OPP_WINNER (Opponents) 5 times
+  for (let g = 0; g < 5; g += 1) {
+    history.push(O.PARTNER_WINNER, O.PARTNER_WINNER, O.PARTNER_WINNER, O.OPP_UE);
+    history.push(O.OPP_WINNER, O.OPP_WINNER, O.PARTNER_UE, O.ME_UE);
+  }
+  // Set 1 Tiebreak (7-5): 5 alternating pairs + 2 ME_WINNER
+  for (let p = 0; p < 5; p += 1) {
+    history.push(O.ME_WINNER, O.OPP_WINNER);
+  }
+  history.push(O.ME_WINNER, O.ME_WINNER); // 7-6 Set 1 won
+  // Set 2 (0-6 Opponents)
+  for (let p = 0; p < 24; p += 1) history.push(O.OPP_WINNER);
+  // Set 3 Super-Tiebreak (10-8 Our Team)
+  for (let p = 0; p < 8; p += 1) {
+    history.push(O.PARTNER_WINNER, O.OPP_WINNER);
+  }
+  history.push(O.ME_WINNER, O.PARTNER_WINNER); // 10-8 STB & Match won
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1501,
+    startTs: 1701200000,
+    endTs: 1701205400,
+    format: scoring.MatchFormat.SUPER_TIEBREAK,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED,
+    history
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  await page.window.PadelCompanion.openMatchDetail(1501);
+  await page.flushMicrotasks();
+
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+
+  // Card ordering: Match Timeline -> Match Profile & Flow -> Clutch Performance -> Per-Set Breakdown
+  const timelinePos = detailHtml.indexOf('Match Timeline');
+  const profilePos = detailHtml.indexOf('Match Profile &amp; Flow');
+  const clutchPos = detailHtml.indexOf('Clutch Performance');
+  const perSetPos = detailHtml.indexOf('Per-Set Breakdown');
+  assert.ok(timelinePos >= 0, 'Match Timeline must exist');
+  assert.ok(profilePos > timelinePos, 'Match Profile & Flow must appear after Match Timeline');
+  assert.ok(clutchPos > profilePos, 'Clutch Performance must appear after Match Profile & Flow');
+  assert.ok(perSetPos > clutchPos, 'Clutch Performance must appear before Per-Set Breakdown');
+
+  // Inline <svg> Point-Ending Split stacked bar
+  const splitSvgMatch = detailHtml.match(/<svg\b[^>]*class="split-bar-svg"[^>]*>[\s\S]*?<\/svg>/i);
+  assert.ok(splitSvgMatch, 'Match Profile & Flow must render inline <svg> Point-Ending Split bar');
+  const splitSvg = splitSvgMatch[0];
+  assert.doesNotMatch(splitSvg, /https?:\/\//i, 'Split SVG must omit http:// xmlns');
+  assert.doesNotMatch(splitSvg, /\bNaN\b|Infinity/, 'Split SVG must contain no NaN/Infinity');
+  assert.match(splitSvg, /data-split-segment="our_winners"/);
+  assert.match(splitSvg, /data-split-segment="opponents_unforced_errors"/);
+  assert.match(splitSvg, /data-split-segment="our_unforced_errors"/);
+  assert.match(splitSvg, /data-split-segment="opponents_winners"/);
+
+  // Match Profile & Flow content
+  assert.match(detailHtml, /Point-Ending Split/);
+  assert.match(detailHtml, /Our Winners/);
+  assert.match(detailHtml, /Opponents Unforced Errors/);
+  assert.match(detailHtml, /Our Unforced Errors/);
+  assert.match(detailHtml, /Opponents Winners/);
+  assert.match(detailHtml, /Unforced Error Share/);
+  assert.match(detailHtml, /Workload &amp; Set Fade/);
+  assert.match(detailHtml, /Winner %/);
+  assert.match(detailHtml, /Unforced Error %/);
+  assert.match(detailHtml, /Set 1 → Set 3 \(Super-Tiebreak\)/);
+  assert.match(detailHtml, /Mental Reset/);
+  assert.match(detailHtml, /Bounce-Back Rate/);
+  assert.match(detailHtml, /Back-to-Back Unforced Errors/);
+
+  // Clutch Performance content
+  assert.match(detailHtml, /Golden Point Record/);
+  assert.match(detailHtml, /1-0/);
+  assert.match(detailHtml, /100\.0%|100%/);
+  assert.match(detailHtml, /Me Winner/);
+  assert.match(detailHtml, /Game Points/);
+  assert.match(detailHtml, /Set Points/);
+  assert.match(detailHtml, /Match Points/);
+  assert.match(detailHtml, /Tiebreak/);
+  assert.match(detailHtml, /Super-Tiebreak/);
+  assert.match(detailHtml, /Clutch Point Net Differential/);
+  assert.match(detailHtml, /Neutral Net Differential/);
+
+  // Canonical glossary guards
+  assert.doesNotMatch(detailHtml, />Opp UE</);
+  assert.doesNotMatch(detailHtml, />Opp W</);
+  assert.doesNotMatch(detailHtml, />Me UE</);
+  assert.doesNotMatch(detailHtml, />Partner UE</);
+  assert.doesNotMatch(detailHtml, /Super-TB/);
+});
+
+test('config.html handles Advantage deuce and 1-point zero-clutch/zero-UE coaching cards cleanly', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+
+  // 1) Advantage deuce match
+  const advHistory = [
+    O.ME_WINNER, O.ME_WINNER, O.ME_WINNER,
+    O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER, // 40-40
+    O.PARTNER_WINNER, // Ad-In (won)
+    O.ME_WINNER       // Game won
+  ];
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1502,
+    startTs: 1701210000,
+    endTs: 1701210600,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: advHistory
+  }));
+
+  // 2) 1-point match (only OPP_UE -> 0 Our Team decisive, 0 eligible bounce-back, 0 clutch points)
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1503,
+    startTs: 1701220000,
+    endTs: 1701220030,
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history: [O.OPP_UE]
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // Check Advantage match
+  await page.window.PadelCompanion.openMatchDetail(1502);
+  await page.flushMicrotasks();
+  const advHtml = page.elements.get('detail-content').innerHTML;
+  assert.match(advHtml, /Advantage Deuce Record/);
+  assert.match(advHtml, /2-0/);
+  assert.match(advHtml, /Partner Winner/);
+  assert.doesNotMatch(advHtml, /Golden Point Record/);
+  // Single-set match should not emit NaN fade delta
+  assert.doesNotMatch(advHtml, /\bNaN\b|Infinity/);
+
+  // Check 1-point edge case match
+  await page.window.PadelCompanion.openMatchDetail(1503);
+  await page.flushMicrotasks();
+  const onePtHtml = page.elements.get('detail-content').innerHTML;
+  assert.match(onePtHtml, /Match Profile &amp; Flow/);
+  assert.match(onePtHtml, /Clutch Performance/);
+  assert.match(onePtHtml, /data-mental-reset="team-bounce"[^>]*>--</);
+  assert.match(onePtHtml, /data-mental-reset="me-bounce"[^>]*>--</);
+  assert.match(onePtHtml, /data-workload-share="me"[^>]*>--</);
+  assert.match(onePtHtml, /data-clutch-empty="true"/);
+  assert.doesNotMatch(onePtHtml, /\bNaN\b|Infinity|undefined/);
+  assert.doesNotMatch(onePtHtml, /https?:\/\//i);
+});
+

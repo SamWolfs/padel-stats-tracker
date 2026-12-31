@@ -738,4 +738,24 @@ test('get_match_detail includes deterministic analytics timeline for Net Differe
   assert.deepEqual(tl.set_boundaries, [
     { set_number: 2, point_index: 24, is_super_tiebreak: false }
   ]);
+
+  // Coaching diagnostics (profile & clutch) are also attached deterministically
+  const profile = detailReply1.detail.analytics.profile;
+  assert.ok(profile, 'detail.analytics must include profile');
+  assert.equal(profile.point_ending_split.total_points, 25);
+  assert.equal(profile.point_ending_split.our_winners.count, 24);
+  assert.equal(profile.point_ending_split.opponents_winners.count, 1);
+  assert.equal(profile.workload.me_share_pct, 100);
+  assert.equal(profile.workload.partner_share_pct, 0);
+  assert.equal(profile.set_fade.sets.length, 2);
+  assert.ok(profile.set_fade.delta !== null);
+  assert.equal(profile.mental_reset.team.eligible_points, 0);
+  assert.equal(profile.mental_reset.team.bounce_back_pct, null);
+
+  const clutch = detailReply1.detail.analytics.clutch;
+  assert.ok(clutch, 'detail.analytics must include clutch');
+  assert.equal(clutch.deuce_rule, scoring.DeuceRule.GOLDEN_POINT);
+  assert.equal(clutch.conversion_and_saves.game_points.converted, 6);
+  assert.equal(clutch.conversion_and_saves.set_points.converted, 1);
+  assert.equal(clutch.total_clutch_points + clutch.total_neutral_points, 25);
 });
