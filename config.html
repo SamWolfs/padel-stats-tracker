@@ -922,6 +922,168 @@
       display: inline-block;
     }
 
+    .timeline-meta-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .wp-scope-badge {
+      font-size: 10px;
+      padding: 2px 7px;
+      letter-spacing: 0.02em;
+    }
+
+    .wp-panel-section {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .wp-subhead {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .wp-subhead-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .wp-subhead-meta {
+      font-size: 11px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .clutch-impact-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .clutch-impact-row {
+      display: grid;
+      grid-template-columns: 78px 1fr 56px;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .clutch-impact-row.is-team {
+      font-weight: 700;
+    }
+
+    .clutch-impact-label {
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .clutch-bar-track {
+      position: relative;
+      height: 10px;
+      background: var(--surface-alt);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .clutch-bar-zero {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: var(--border);
+    }
+
+    .clutch-bar-fill {
+      position: absolute;
+      top: 1px;
+      bottom: 1px;
+      border-radius: 999px;
+    }
+
+    .clutch-bar-fill.is-pos {
+      background: var(--win);
+    }
+
+    .clutch-bar-fill.is-neg {
+      background: var(--loss);
+    }
+
+    .clutch-impact-val {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+    }
+
+    .turning-points-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .turning-point-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+    }
+
+    .turning-point-main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .turning-point-outcome {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .turning-point-context {
+      font-size: 11px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .turning-point-delta {
+      flex-shrink: 0;
+      font-size: 13px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .turning-point-delta.is-pos {
+      color: var(--win);
+      border-color: var(--win-border);
+      background: var(--win-bg);
+    }
+
+    .turning-point-delta.is-neg {
+      color: var(--loss);
+      border-color: var(--loss-border);
+      background: var(--loss-bg);
+    }
+
     [hidden] {
       display: none !important;
     }
@@ -2076,6 +2238,321 @@
         );
       }
 
+      function formatPct1(val) {
+        if (typeof val !== 'number' || !isFinite(val)) {
+          return '0.0%';
+        }
+        var rounded = Math.round(val * 10) / 10;
+        if (rounded === 0) rounded = 0;
+        return rounded.toFixed(1) + '%';
+      }
+
+      function formatSignedPct1(val) {
+        if (typeof val !== 'number' || !isFinite(val)) {
+          return '0.0%';
+        }
+        var rounded = Math.round(val * 10) / 10;
+        if (rounded === 0) {
+          return '0.0%';
+        }
+        return (rounded > 0 ? '+' : '') + rounded.toFixed(1) + '%';
+      }
+
+      function renderWinProbabilitySvg(timeline) {
+        var totalPts = timeline.total_points;
+        var wpSeries = Array.isArray(timeline.win_probability) ? timeline.win_probability : [];
+        var isSetScope = timeline.wp_scope === 'set';
+        var W = 360;
+        var H = 190;
+        var padLeft = 36;
+        var padRight = 12;
+        var padTop = 22;
+        var padBottom = 24;
+        var plotW = W - padLeft - padRight;
+        var plotH = H - padTop - padBottom;
+
+        function xForPoint(ptIdx) {
+          return padLeft + (ptIdx / totalPts) * plotW;
+        }
+        function yForVal(val) {
+          return padTop + ((100 - val) / 100) * plotH;
+        }
+
+        var yTop = padTop;
+        var y75 = yForVal(75);
+        var yMid = yForVal(50);
+        var y25 = yForVal(25);
+        var yBottom = padTop + plotH;
+
+        var parts = [];
+        // Grid lines (100%, 75%, 25%, 0%) + 50% midline
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yTop) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yTop) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(y75) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(y75) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(y25) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(y25) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yBottom) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yBottom) + '" />'
+        );
+        parts.push(
+          '<line class="timeline-zero-line" data-wp-midline="50" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yMid) +
+          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yMid) + '" />'
+        );
+
+        // Y-axis labels (100%, 50%, 0%)
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yTop + 3) +
+          '" text-anchor="end">100%</text>'
+        );
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yMid + 3) +
+          '" text-anchor="end">50%</text>'
+        );
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yBottom + 3) +
+          '" text-anchor="end">0%</text>'
+        );
+
+        // X-axis labels
+        var xLabelY = H - 6;
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft) + '" y="' + fmtSvgCoord(xLabelY) + '" text-anchor="start">0</text>'
+        );
+        if (totalPts >= 4) {
+          var midPt = Math.round(totalPts / 2);
+          parts.push(
+            '<text class="timeline-axis-label" x="' + fmtSvgCoord(xForPoint(midPt)) + '" y="' + fmtSvgCoord(xLabelY) +
+            '" text-anchor="middle">Pt ' + midPt + '</text>'
+          );
+        }
+        parts.push(
+          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft + plotW) + '" y="' + fmtSvgCoord(xLabelY) +
+          '" text-anchor="end">' + totalPts + (totalPts === 1 ? ' pt' : ' pts') + '</text>'
+        );
+
+        // Set boundary dividers
+        parts.push(renderSetDividersSvg(timeline, xForPoint, padLeft, padTop, plotW, plotH));
+
+        var posAreaCmds = [];
+        var negAreaCmds = [];
+
+        function pushWpArea(isPos, xA, yA, xB, yB) {
+          var sxA = fmtSvgCoord(xA);
+          var syA = fmtSvgCoord(yA);
+          var sxB = fmtSvgCoord(xB);
+          var syB = fmtSvgCoord(yB);
+          var syM = fmtSvgCoord(yMid);
+          var areaD = 'M' + sxA + ' ' + syM + 'L' + sxA + ' ' + syA + 'L' + sxB + ' ' + syB + 'L' + sxB + ' ' + syM + 'Z';
+          if (isPos) {
+            posAreaCmds.push(areaD);
+          } else {
+            negAreaCmds.push(areaD);
+          }
+        }
+
+        function buildCurveSegment(startPtIdx, endPtIdx, curveKey) {
+          var prevX = xForPoint(startPtIdx - 1);
+          var prevV = 50;
+          var prevY = yMid;
+          var coords = [fmtSvgCoord(prevX) + ',' + fmtSvgCoord(prevY)];
+          var p;
+          for (p = startPtIdx; p <= endPtIdx && p <= wpSeries.length; p += 1) {
+            var curX = xForPoint(p);
+            var curV = wpSeries[p - 1];
+            var curY = yForVal(curV);
+            coords.push(fmtSvgCoord(curX) + ',' + fmtSvgCoord(curY));
+
+            var prevDiff = prevV - 50;
+            var curDiff = curV - 50;
+            if (prevDiff >= 0 && curDiff >= 0) {
+              pushWpArea(true, prevX, prevY, curX, curY);
+            } else if (prevDiff <= 0 && curDiff <= 0) {
+              pushWpArea(false, prevX, prevY, curX, curY);
+            } else {
+              var denom = Math.abs(prevDiff) + Math.abs(curDiff);
+              var frac = denom > 0 ? (Math.abs(prevDiff) / denom) : 0.5;
+              var crossX = prevX + frac * (curX - prevX);
+              if (prevDiff > 0) {
+                pushWpArea(true, prevX, prevY, crossX, yMid);
+                pushWpArea(false, crossX, yMid, curX, curY);
+              } else {
+                pushWpArea(false, prevX, prevY, crossX, yMid);
+                pushWpArea(true, crossX, yMid, curX, curY);
+              }
+            }
+
+            prevX = curX;
+            prevV = curV;
+            prevY = curY;
+          }
+          return {
+            curveKey: curveKey,
+            coords: coords,
+            endX: prevX,
+            endY: prevY,
+            endVal: prevV
+          };
+        }
+
+        var segments = [];
+        var sIdx;
+        if (isSetScope && Array.isArray(timeline.sets) && timeline.sets.length > 0) {
+          for (sIdx = 0; sIdx < timeline.sets.length; sIdx += 1) {
+            var setMeta = timeline.sets[sIdx];
+            if (setMeta.end_point >= setMeta.start_point) {
+              segments.push(
+                buildCurveSegment(setMeta.start_point, setMeta.end_point, 'set-' + setMeta.set_number)
+              );
+            }
+          }
+        } else if (wpSeries.length > 0) {
+          segments.push(buildCurveSegment(1, wpSeries.length, 'match'));
+        }
+
+        if (posAreaCmds.length > 0) {
+          parts.push(
+            '<path data-wp-area="our_team" fill="var(--win)" fill-opacity="0.16" d="' +
+            posAreaCmds.join('') + '" />'
+          );
+        }
+        if (negAreaCmds.length > 0) {
+          parts.push(
+            '<path data-wp-area="opponents" fill="var(--loss)" fill-opacity="0.16" d="' +
+            negAreaCmds.join('') + '" />'
+          );
+        }
+
+        for (sIdx = 0; sIdx < segments.length; sIdx += 1) {
+          var seg = segments[sIdx];
+          parts.push(
+            '<polyline data-wp-curve="' + escapeHtml(seg.curveKey) +
+            '" fill="none" stroke="var(--accent)" stroke-width="2.2"' +
+            ' stroke-linecap="round" stroke-linejoin="round" points="' + seg.coords.join(' ') + '" />'
+          );
+          var endColor = seg.endVal > 50 ? 'var(--win)' : (seg.endVal < 50 ? 'var(--loss)' : 'var(--accent)');
+          parts.push(
+            '<circle data-wp-end="' + escapeHtml(seg.curveKey) + '" cx="' + fmtSvgCoord(seg.endX) +
+            '" cy="' + fmtSvgCoord(seg.endY) + '" r="2.8" fill="' + endColor + '" />'
+          );
+        }
+
+        return (
+          '<svg class="timeline-svg" viewBox="0 0 ' + W + ' ' + H +
+          '" role="img" aria-label="Match Timeline Win Probability chart">' +
+            parts.join('') +
+          '</svg>'
+        );
+      }
+
+      function renderClutchImpactSection(detail) {
+        var ci = detail && detail.analytics && detail.analytics.clutch_impact
+          ? detail.analytics.clutch_impact
+          : null;
+        var timeline = detail && detail.analytics && detail.analytics.timeline
+          ? detail.analytics.timeline
+          : null;
+        if (!ci) {
+          return '';
+        }
+
+        var rows = [
+          { key: 'me', label: 'Me', val: ci.me, isTeam: false },
+          { key: 'partner', label: 'Partner', val: ci.partner, isTeam: false },
+          { key: 'team', label: 'Our Team', val: ci.team, isTeam: true },
+          { key: 'opponents', label: 'Opponents', val: ci.opponents, isTeam: false }
+        ];
+        var maxAbs = 1;
+        var i;
+        for (i = 0; i < rows.length; i += 1) {
+          var a = Math.abs(rows[i].val || 0);
+          if (a > maxAbs) maxAbs = a;
+        }
+
+        var rowsHtml = rows.map(function (r) {
+          var val = typeof r.val === 'number' && isFinite(r.val) ? r.val : 0;
+          var pctWidth = Math.min(50, (Math.abs(val) / maxAbs) * 50);
+          var barHtml = '';
+          if (pctWidth > 0.2) {
+            if (val > 0) {
+              barHtml = '<span class="clutch-bar-fill is-pos" style="left:50%;width:' +
+                fmtSvgCoord(pctWidth) + '%"></span>';
+            } else {
+              barHtml = '<span class="clutch-bar-fill is-neg" style="left:' +
+                fmtSvgCoord(50 - pctWidth) + '%;width:' + fmtSvgCoord(pctWidth) + '%"></span>';
+            }
+          }
+          var roundedVal = Math.round(val * 10) / 10;
+          var valCls = roundedVal > 0 ? 'net-pos' : (roundedVal < 0 ? 'net-neg' : 'net-zero');
+          return (
+            '<div class="clutch-impact-row' + (r.isTeam ? ' is-team' : '') +
+              '" data-clutch-impact="' + r.key + '">' +
+              '<span class="clutch-impact-label">' + escapeHtml(r.label) + '</span>' +
+              '<span class="clutch-bar-track"><span class="clutch-bar-zero"></span>' + barHtml + '</span>' +
+              '<span class="clutch-impact-val ' + valCls + '">' + formatSignedPct1(val) + '</span>' +
+            '</div>'
+          );
+        }).join('');
+
+        var metaText = timeline && timeline.wp_scope === 'set'
+          ? 'Per-Set net ' + formatSignedPct1(ci.expected_net)
+          : ('Final ' + formatPct1(timeline ? timeline.wp_final : 50));
+
+        return (
+          '<div class="wp-panel-section">' +
+            '<div class="wp-subhead">' +
+              '<span class="wp-subhead-title">Clutch Impact</span>' +
+              '<span class="wp-subhead-meta">' + escapeHtml(metaText) + '</span>' +
+            '</div>' +
+            '<div class="clutch-impact-list">' + rowsHtml + '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderTurningPointsSection(detail) {
+        var tps = detail && detail.analytics && Array.isArray(detail.analytics.turning_points)
+          ? detail.analytics.turning_points
+          : [];
+        if (tps.length === 0) {
+          return '';
+        }
+
+        var itemsHtml = tps.map(function (tp) {
+          var outcomeLabel = OUTCOME_LABELS[tp.outcome] || 'Point';
+          var isPos = tp.direction === 'positive' || tp.wp_delta > 0;
+          var deltaCls = isPos ? 'turning-point-delta is-pos' : 'turning-point-delta is-neg';
+          var contextText = 'Pt ' + tp.point_index + ' \u00b7 ' + tp.score_before +
+            ' \u00b7 ' + formatPct1(tp.wp_before) + ' \u2192 ' + formatPct1(tp.wp_after);
+          return (
+            '<div class="turning-point-item" data-turning-point="' + tp.point_index +
+              '" data-turning-direction="' + (isPos ? 'positive' : 'negative') + '">' +
+              '<div class="turning-point-main">' +
+                '<span class="turning-point-outcome">' + escapeHtml(outcomeLabel) + '</span>' +
+                '<span class="turning-point-context">' + escapeHtml(contextText) + '</span>' +
+              '</div>' +
+              '<span class="' + deltaCls + '">' + formatSignedPct1(tp.wp_delta) + '</span>' +
+            '</div>'
+          );
+        }).join('');
+
+        return (
+          '<div class="wp-panel-section">' +
+            '<div class="wp-subhead">' +
+              '<span class="wp-subhead-title">Top Turning Points</span>' +
+              '<span class="wp-subhead-meta">Biggest Win Probability swings</span>' +
+            '</div>' +
+            '<div class="turning-points-list">' + itemsHtml + '</div>' +
+          '</div>'
+        );
+      }
+
       function renderTimelineCard(detail) {
         var timeline = detail && detail.analytics && detail.analytics.timeline
           ? detail.analytics.timeline
@@ -2084,25 +2561,34 @@
           return '';
         }
 
-        var mode = state.timelineMode === 'momentum' ? 'momentum' : 'net_diff';
+        var mode = state.timelineMode === 'momentum'
+          ? 'momentum'
+          : (state.timelineMode === 'win_probability' ? 'win_probability' : 'net_diff');
         var switcherHtml =
           '<div class="timeline-modes" role="group" aria-label="Match Timeline view">' +
             '<button type="button" class="timeline-mode-btn' + (mode === 'net_diff' ? ' is-active' : '') +
               '" data-timeline-mode="net_diff" aria-pressed="' + (mode === 'net_diff' ? 'true' : 'false') + '">Net Differential</button>' +
             '<button type="button" class="timeline-mode-btn' + (mode === 'momentum' ? ' is-active' : '') +
               '" data-timeline-mode="momentum" aria-pressed="' + (mode === 'momentum' ? 'true' : 'false') + '">Momentum</button>' +
+            '<button type="button" class="timeline-mode-btn' + (mode === 'win_probability' ? ' is-active' : '') +
+              '" data-timeline-mode="win_probability" aria-pressed="' + (mode === 'win_probability' ? 'true' : 'false') + '">Win Probability</button>' +
           '</div>';
 
-        var chartHtml = mode === 'momentum' ? renderMomentumSvg(timeline) : renderNetDiffSvg(timeline);
-        var legendHtml;
-        if (mode === 'momentum') {
-          legendHtml =
+        var chartHtml;
+        var extraHtml;
+        if (mode === 'win_probability') {
+          chartHtml = renderWinProbabilitySvg(timeline);
+          extraHtml = renderClutchImpactSection(detail) + renderTurningPointsSection(detail);
+        } else if (mode === 'momentum') {
+          chartHtml = renderMomentumSvg(timeline);
+          extraHtml =
             '<div class="timeline-momentum-legend">' +
               '<span class="timeline-momentum-tag"><span class="timeline-momentum-dot" style="background:var(--win)"></span>Our Team (+100)</span>' +
               '<span class="timeline-momentum-tag"><span class="timeline-momentum-dot" style="background:var(--loss)"></span>Opponents (-100)</span>' +
             '</div>';
         } else {
-          legendHtml =
+          chartHtml = renderNetDiffSvg(timeline);
+          extraHtml =
             '<div class="timeline-legend">' +
               TIMELINE_SERIES.map(function (s) {
                 var visible = Boolean(state.timelineSeries[s.key]);
@@ -2118,15 +2604,22 @@
             '</div>';
         }
 
+        var scopeBadgeHtml = (mode === 'win_probability' && timeline.wp_scope === 'set')
+          ? '<span class="badge badge-warn wp-scope-badge" data-wp-scope="set">Set WP</span>'
+          : '';
+
         return (
           '<h2 class="section-title">Match Timeline</h2>' +
           '<div class="card timeline-card" data-timeline-active-mode="' + mode + '">' +
             '<div class="timeline-header">' +
               switcherHtml +
-              '<span class="timeline-meta">' + timeline.total_points + (timeline.total_points === 1 ? ' pt' : ' pts') + '</span>' +
+              '<span class="timeline-meta-group">' +
+                scopeBadgeHtml +
+                '<span class="timeline-meta">' + timeline.total_points + (timeline.total_points === 1 ? ' pt' : ' pts') + '</span>' +
+              '</span>' +
             '</div>' +
             '<div class="timeline-chart-wrap">' + chartHtml + '</div>' +
-            legendHtml +
+            extraHtml +
           '</div>'
         );
       }
@@ -3378,7 +3871,7 @@
             while (target && target !== detailContent) {
               if (target.getAttribute) {
                 var modeAttr = target.getAttribute('data-timeline-mode');
-                if (modeAttr === 'net_diff' || modeAttr === 'momentum') {
+                if (modeAttr === 'net_diff' || modeAttr === 'momentum' || modeAttr === 'win_probability') {
                   if (state.timelineMode !== modeAttr) {
                     state.timelineMode = modeAttr;
                     if (state.activeMatch && state.activeDetail) {
