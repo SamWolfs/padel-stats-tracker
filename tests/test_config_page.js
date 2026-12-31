@@ -2056,3 +2056,195 @@ test('config.html renders valid non-NaN SVG coordinates for 1-point, single-set,
   }
 });
 
+test('config.html switches Match Timeline to Win Probability mode with 0%-100% SVG, 50% midline, Set dividers, Clutch Impact, and Top Turning Points', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // Best of 3 with Super-Tiebreak & Advantage:
+  // Set 1: 6-0 Our Team (24 pts), Set 2: 0-6 Opponents (24 pts), Set 3: Super-Tiebreak 11-9 Our Team (20 pts)
+  const history = [];
+  for (let i = 0; i < 24; i += 1) history.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+  for (let i = 0; i < 24; i += 1) history.push(i % 2 === 0 ? O.OPP_WINNER : O.ME_UE);
+  for (let i = 0; i < 9; i += 1) {
+    history.push(O.ME_WINNER);
+    history.push(O.PARTNER_UE);
+  }
+  history.push(O.PARTNER_WINNER, O.ME_WINNER);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1601,
+    startTs: 1701600000,
+    endTs: 1701603600,
+    format: scoring.MatchFormat.SUPER_TIEBREAK,
+    deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.COMPLETED,
+    history
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  await page.window.PadelCompanion.openMatchDetail(1601);
+  await page.flushMicrotasks();
+
+  const detailEl = page.elements.get('detail-content');
+  assert.match(detailEl.innerHTML, /data-timeline-mode="win_probability"[^>]*aria-pressed="false"/);
+
+  clickDelegated(detailEl, { 'data-timeline-mode': 'win_probability' });
+  const wpHtml = detailEl.innerHTML;
+
+  assert.match(wpHtml, /data-timeline-active-mode="win_probability"/);
+  assert.match(wpHtml, /data-timeline-mode="win_probability"[^>]*aria-pressed="true"/);
+  assert.match(wpHtml, /data-timeline-mode="net_diff"[^>]*aria-pressed="false"/);
+  assert.match(wpHtml, /data-timeline-mode="momentum"[^>]*aria-pressed="false"/);
+  assert.doesNotMatch(wpHtml, /Set WP/, 'Completed Best of 3 / Super-Tiebreak match must not show Set WP badge');
+
+  // Inline SVG: 0%-100%, 50% midline, Set dividers, valid coordinates, zero http://
+  const svgMatch = wpHtml.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/i);
+  assert.ok(svgMatch, 'Win Probability mode must render an inline <svg>');
+  const svg = svgMatch[0];
+  assert.doesNotMatch(svg, /https?:\/\//i);
+  assert.doesNotMatch(svg, /\bNaN\b|Infinity|undefined/);
+  assert.match(svg, /100%/);
+  assert.match(svg, /50%/);
+  assert.match(svg, /0%/);
+  assert.match(svg, /data-wp-midline="50"/);
+  assert.match(svg, /class="timeline-set-divider"/);
+  assert.match(svg, /Set 2/);
+  assert.match(svg, /Super-Tiebreak/);
+  assert.match(svg, /data-wp-curve=/);
+
+  // Paired Clutch Impact breakdown for Me, Partner, Our Team, and Opponents
+  assert.match(wpHtml, /Clutch Impact/);
+  assert.match(wpHtml, /data-clutch-impact="me"[\s\S]*?Me/);
+  assert.match(wpHtml, /data-clutch-impact="partner"[\s\S]*?Partner/);
+  assert.match(wpHtml, /data-clutch-impact="team"[\s\S]*?Our Team/);
+  assert.match(wpHtml, /data-clutch-impact="opponents"[\s\S]*?Opponents/);
+
+  // Top Turning Points callout showing score context, Point Outcome, and probability swing
+  assert.match(wpHtml, /Top Turning Points/);
+  assert.match(wpHtml, /data-turning-point=/);
+  assert.match(wpHtml, /Super-Tiebreak/);
+  assert.match(wpHtml, /\+25\.0%/);
+  assert.match(wpHtml, /-25\.0%/);
+  assert.match(wpHtml, /Partner Unforced Error/);
+  assert.match(wpHtml, /(?:Me Winner|Partner Winner)/);
+
+  // Glossary compliance: no banned abbreviations
+  assert.doesNotMatch(wpHtml, /\bWPA\b|Super-TB|>Opp UE<|>Opp W<|>Me UE<|>Partner UE</);
+});
+
+test('config.html displays Set WP badge and per-Set Win Probability curves for Open-Ended matches', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // Open-Ended: Set 1 6-0 Us (24 pts), Set 2 0-6 Opp (24 pts), Set 3 2 pts (Me Winner, Opp Winner)
+  const history = [];
+  for (let i = 0; i < 24; i += 1) history.push(O.ME_WINNER);
+  for (let i = 0; i < 24; i += 1) history.push(O.OPP_WINNER);
+  history.push(O.PARTNER_WINNER, O.ME_UE);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1602,
+    startTs: 1701610000,
+    endTs: 1701612400,
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  await page.window.PadelCompanion.openMatchDetail(1602);
+  await page.flushMicrotasks();
+
+  const detailEl = page.elements.get('detail-content');
+  clickDelegated(detailEl, { 'data-timeline-mode': 'win_probability' });
+  const wpHtml = detailEl.innerHTML;
+
+  assert.match(wpHtml, /data-wp-scope="set"[^>]*>Set WP</, 'Open-Ended Win Probability header must display Set WP badge');
+
+  const svgMatch = wpHtml.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/i);
+  assert.ok(svgMatch);
+  const svg = svgMatch[0];
+  assert.doesNotMatch(svg, /\bNaN\b|Infinity|undefined/);
+  // Three independent per-Set curves resetting to 50% at each Set start
+  assert.match(svg, /data-wp-curve="set-1"/);
+  assert.match(svg, /data-wp-curve="set-2"/);
+  assert.match(svg, /data-wp-curve="set-3"/);
+  const dividers = [...svg.matchAll(/class="timeline-set-divider"/g)];
+  assert.equal(dividers.length, 2, '3-set Open-Ended match must show 2 vertical Set dividers');
+
+  assert.match(wpHtml, /Clutch Impact/);
+  assert.match(wpHtml, /Top Turning Points/);
+});
+
+test('config.html renders valid Win Probability SVG, Clutch Impact, and Turning Points for 1-point, Completed loss, and 512-point matches', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // 1-point incomplete match
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1610, startTs: 1701620000, endTs: 1701620060,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.OPP_UE]
+  }));
+
+  // Completed loss (0-6, 0-6)
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1611, startTs: 1701621000, endTs: 1701623400,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: new Array(48).fill(O.OPP_WINNER)
+  }));
+
+  // 512-point capacity match
+  const capHist = [];
+  for (let i = 0; i < scoring.MAX_HISTORY; i += 1) {
+    if (i % 4 === 0) capHist.push(O.ME_WINNER);
+    else if (i % 4 === 1) capHist.push(O.OPP_WINNER);
+    else if (i % 4 === 2) capHist.push(O.PARTNER_UE);
+    else capHist.push(O.OPP_UE);
+  }
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1612, startTs: 1701624000, endTs: 1701631200,
+    format: scoring.MatchFormat.OPEN_ENDED, deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.OPEN_ENDED, history: capHist
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+  const detailEl = page.elements.get('detail-content');
+
+  for (const id of [1610, 1611, 1612]) {
+    await page.window.PadelCompanion.openMatchDetail(id);
+    await page.flushMicrotasks();
+    clickDelegated(detailEl, { 'data-timeline-mode': 'win_probability' });
+    const html = detailEl.innerHTML;
+    const svgMatch = html.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/i);
+    assert.ok(svgMatch, `match ${id}: must render WP <svg>`);
+    const svg = svgMatch[0];
+    assert.doesNotMatch(svg, /https?:\/\//i);
+    assert.doesNotMatch(svg, /\bNaN\b|Infinity|undefined/);
+    for (const m of svg.matchAll(/\b(?:x|y|x1|y1|x2|y2|cx|cy)="([^"]+)"/g)) {
+      assert.ok(Number.isFinite(Number(m[1])), `match ${id}: coordinate ${m[0]} must be finite`);
+    }
+    assert.match(html, /Clutch Impact/);
+    assert.match(html, /Top Turning Points/);
+  }
+});
+
+
