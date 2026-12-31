@@ -759,3 +759,62 @@ test('get_match_detail includes deterministic analytics timeline for Net Differe
   assert.equal(clutch.conversion_and_saves.set_points.converted, 1);
   assert.equal(clutch.total_clutch_points + clutch.total_neutral_points, 25);
 });
+
+test('get_match_detail serves Win Probability, Clutch Impact, Top Turning Points, and Open-Ended Set WP scope', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  // Match 970: Completed Best of 3 Advantage win (6-0, 6-0) with a mix of outcomes including a deuce
+  const bo3Hist = [];
+  // Game 1 with deuce -> Ad-In -> Game
+  bo3Hist.push(O.ME_WINNER, O.PARTNER_WINNER, O.OPP_UE, O.OPP_WINNER, O.ME_UE, O.PARTNER_UE, O.ME_WINNER, O.PARTNER_WINNER);
+  // Remaining 11 games straight
+  for (let i = 0; i < 44; i += 1) bo3Hist.push(i % 2 === 0 ? O.ME_WINNER : O.OPP_UE);
+
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 970,
+    startTs: 1700800000,
+    endTs: 1700802400,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.COMPLETED,
+    history: bo3Hist
+  }));
+
+  // Match 971: Open-Ended 2-set match
+  const oeHist = new Array(24).fill(O.PARTNER_WINNER).concat([O.OPP_WINNER, O.ME_UE]);
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 971,
+    startTs: 1700810000,
+    endTs: 1700811800,
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history: oeHist
+  }));
+
+  let bo3Reply = null;
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 970 }, (res) => { bo3Reply = res; });
+  assert.equal(bo3Reply.ok, true);
+  const bo3Analytics = bo3Reply.detail.analytics;
+  assert.equal(bo3Analytics.timeline.wp_scope, 'match');
+  assert.ok(Math.abs(bo3Analytics.timeline.wp_final - 100) < 1e-9);
+  assert.ok(
+    Math.abs(((bo3Analytics.clutch_impact.me + bo3Analytics.clutch_impact.partner) - bo3Analytics.clutch_impact.opponents) - 50) < 1e-9
+  );
+  assert.ok(bo3Analytics.turning_points.some((tp) => tp.direction === 'positive'));
+  assert.ok(bo3Analytics.turning_points.some((tp) => tp.direction === 'negative'));
+
+  let oeReply = null;
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 971 }, (res) => { oeReply = res; });
+  assert.equal(oeReply.ok, true);
+  const oeAnalytics = oeReply.detail.analytics;
+  assert.equal(oeAnalytics.timeline.wp_scope, 'set');
+  assert.equal(oeAnalytics.timeline.set_final_wp.length, 2);
+  assert.ok(Math.abs(oeAnalytics.timeline.set_final_wp[0] - 100) < 1e-9);
+  assert.ok(oeAnalytics.timeline.set_final_wp[1] < 50);
+});
+

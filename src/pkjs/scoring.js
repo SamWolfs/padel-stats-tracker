@@ -466,6 +466,8 @@ function replayDetailed(log) {
 
   return {
     state: state,
+    format: log.format,
+    deuce_rule: log.deuce_rule,
     status: getMatchStatus(log, state),
     net_diff: computeNetDiffFromStats(state.stats),
     total_points: totalPoints,

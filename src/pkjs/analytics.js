@@ -4,6 +4,7 @@
  * deterministically from replayed Match Record point history.
  */
 var scoring = require('./scoring');
+var winProbability = require('./win_probability');
 
 var PointOutcome = scoring.PointOutcome;
 var MatchFormat = scoring.MatchFormat;
@@ -668,8 +669,24 @@ function computeClutchPerformance(detailed, matchRecord) {
 }
 
 function computeMatchAnalytics(detailed, matchRecord) {
+  var timeline = computeTimeline(detailed, matchRecord);
+  var wpOpts = matchRecord && typeof matchRecord === 'object'
+    ? { format: matchRecord.format, deuce_rule: matchRecord.deuce_rule }
+    : {};
+  var wpAnalysis = winProbability.computeWinProbabilityAnalysis(detailed, wpOpts);
+
+  timeline.win_probability = wpAnalysis.win_probability;
+  timeline.point_importance = wpAnalysis.point_importance;
+  timeline.wp_delta = wpAnalysis.wp_delta;
+  timeline.wp_scope = wpAnalysis.wp_scope;
+  timeline.wp_start = wpAnalysis.wp_start;
+  timeline.wp_final = wpAnalysis.wp_final;
+  timeline.set_final_wp = wpAnalysis.set_final_wp;
+
   return {
-    timeline: computeTimeline(detailed, matchRecord),
+    timeline: timeline,
+    clutch_impact: wpAnalysis.clutch_impact,
+    turning_points: wpAnalysis.turning_points,
     profile: computeMatchProfile(detailed),
     clutch: computeClutchPerformance(detailed, matchRecord)
   };

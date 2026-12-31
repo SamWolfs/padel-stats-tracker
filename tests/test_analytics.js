@@ -626,3 +626,38 @@ test('computeMatchAnalytics classifies Advantage deuce, Open-Ended, Tiebreak, an
   assert.equal(onePtClutch.conversion_and_saves.game_points.conversion_pct, null);
   assert.equal(onePtClutch.tiebreaks.combined.has_any, false);
 });
+
+test('computeMatchAnalytics integrates Win Probability, Point Importance, Clutch Impact, and Top Turning Points', () => {
+  // Best of 3 Golden Point completed win (6-0, 6-0) -> wp_scope 'match', ends at 100%
+  const winHist = [];
+  for (let i = 0; i < 48; i += 1) {
+    winHist.push(i % 2 === 0 ? O.ME_WINNER : O.PARTNER_WINNER);
+  }
+  const winDetailed = replayHistory(winHist, scoring.MatchFormat.BEST_OF_3, scoring.DeuceRule.GOLDEN_POINT);
+  const winRes = analytics.computeMatchAnalytics(winDetailed);
+
+  assert.equal(winRes.timeline.wp_scope, 'match');
+  assert.equal(winRes.timeline.wp_start, 50);
+  assert.ok(Math.abs(winRes.timeline.wp_final - 100) < 1e-9);
+  assert.equal(winRes.timeline.win_probability.length, 48);
+  assert.equal(winRes.timeline.point_importance.length, 48);
+  assert.equal(winRes.timeline.wp_delta.length, 48);
+  assert.ok(winRes.clutch_impact, 'analytics must include clutch_impact');
+  assert.ok(
+    Math.abs(((winRes.clutch_impact.me + winRes.clutch_impact.partner) - winRes.clutch_impact.opponents) - 50) < 1e-9,
+    'Clutch Impact accounting identity must hold'
+  );
+  assert.ok(Array.isArray(winRes.turning_points) && winRes.turning_points.length > 0);
+
+  // Open-Ended match -> wp_scope 'set', resets to 50% at Set 2
+  const oeHist = new Array(24).fill(O.ME_WINNER).concat([O.OPP_WINNER]);
+  const oeDetailed = replayHistory(oeHist, scoring.MatchFormat.OPEN_ENDED, scoring.DeuceRule.ADVANTAGE);
+  const oeRes = analytics.computeMatchAnalytics(oeDetailed);
+  assert.equal(oeRes.timeline.wp_scope, 'set');
+  assert.ok(Math.abs(oeRes.timeline.win_probability[23] - 100) < 1e-9);
+  assert.ok(oeRes.timeline.win_probability[24] < 50);
+  const oeExpected = (oeRes.timeline.set_final_wp[0] - 50) + (oeRes.timeline.set_final_wp[1] - 50);
+  assert.ok(
+    Math.abs(((oeRes.clutch_impact.me + oeRes.clutch_impact.partner) - oeRes.clutch_impact.opponents) - oeExpected) < 1e-9
+  );
+});
