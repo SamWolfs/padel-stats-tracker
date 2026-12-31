@@ -322,6 +322,14 @@
       margin-bottom: 12px;
     }
 
+    .kpi-grid-3 {
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    }
+
+    .kpi-grid-3 .kpi-value {
+      font-size: 22px;
+    }
+
     .kpi-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -631,6 +639,22 @@
     table.stats-table tr.team-row {
       background: var(--surface-alt);
       font-weight: 700;
+    }
+
+    .table-scroll {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    table.chemistry-table {
+      min-width: 540px;
+      font-size: 13px;
+    }
+
+    table.chemistry-table th,
+    table.chemistry-table td {
+      white-space: nowrap;
     }
 
     .col-w {
@@ -3674,6 +3698,110 @@
         filterEl.value = selectedPartner || '';
       }
 
+      function renderCareerClutchSection(careerClutch) {
+        var cc = careerClutch && typeof careerClutch === 'object' ? careerClutch : {};
+        var gp = cc.golden_point || { won: 0, lost: 0, total: 0, win_pct: null };
+        var tb = cc.tiebreaks || { played: 0, finished: 0, won: 0, lost: 0, win_pct: null };
+        var bb = cc.bounce_back || { won: 0, eligible: 0, pct: null };
+
+        var gpVal = gp.win_pct !== null ? (gp.win_pct.toFixed(1) + '%') : '--';
+        var gpCls = gp.win_pct === null ? 'net-zero' : (gp.win_pct >= 50 ? 'net-pos' : 'net-neg');
+        var gpSub = gp.total > 0
+          ? (gp.won + ' / ' + gp.total + ' won')
+          : 'No Golden Points';
+
+        var tbVal = tb.finished > 0 ? (tb.won + 'W - ' + tb.lost + 'L') : '--';
+        var tbCls = tb.finished === 0 ? 'net-zero' : (tb.won >= tb.lost ? 'net-pos' : 'net-neg');
+        var tbSub = tb.finished > 0
+          ? (tb.win_pct.toFixed(1) + '% (' + tb.finished + ' finished)')
+          : 'No finished Tiebreaks';
+
+        var bbVal = bb.pct !== null ? (bb.pct.toFixed(1) + '%') : '--';
+        var bbCls = bb.pct === null ? 'net-zero' : (bb.pct >= 50 ? 'net-pos' : 'net-neg');
+        var bbSub = bb.eligible > 0
+          ? (bb.won + ' / ' + bb.eligible + ' after Unforced Error')
+          : 'No eligible Points';
+
+        return (
+          '<h2 class="section-title">Career Clutch</h2>' +
+          '<div class="kpi-grid kpi-grid-3" data-section="career-clutch">' +
+            '<div class="kpi-card" data-kpi="career-golden-point">' +
+              '<div class="kpi-label">Golden Point</div>' +
+              '<div class="kpi-value ' + gpCls + '">' + escapeHtml(gpVal) + '</div>' +
+              '<div class="kpi-sub">' + escapeHtml(gpSub) + '</div>' +
+            '</div>' +
+            '<div class="kpi-card" data-kpi="career-tiebreaks">' +
+              '<div class="kpi-label">Tiebreak / Super-Tiebreak</div>' +
+              '<div class="kpi-value ' + tbCls + '">' + escapeHtml(tbVal) + '</div>' +
+              '<div class="kpi-sub">' + escapeHtml(tbSub) + '</div>' +
+            '</div>' +
+            '<div class="kpi-card" data-kpi="career-bounce-back">' +
+              '<div class="kpi-label">Bounce-Back Rate</div>' +
+              '<div class="kpi-value ' + bbCls + '">' + escapeHtml(bbVal) + '</div>' +
+              '<div class="kpi-sub">' + escapeHtml(bbSub) + '</div>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderPartnerChemistrySection(rows, selectedPartner) {
+        if (selectedPartner || !Array.isArray(rows) || rows.length === 0) {
+          return '';
+        }
+
+        var rowsHtml = rows.map(function (row) {
+          var wlText = row.completed_matches > 0
+            ? (row.wins + 'W - ' + row.losses + 'L')
+            : '--';
+          var winPctText = formatPctOrDash(row.win_rate_pct);
+          var winPctCls = row.win_rate_pct === null
+            ? 'net-zero'
+            : (row.win_rate_pct >= 50 ? 'net-pos' : 'net-neg');
+          var gpText = row.golden_point ? formatPctOrDash(row.golden_point.win_pct) : '--';
+          var wl = row.workload || {};
+          var workloadText = wl.me_share_pct !== null && wl.me_share_pct !== undefined
+            ? (formatPctOrDash(wl.me_share_pct) + ' / ' + formatPctOrDash(wl.partner_share_pct))
+            : '--';
+
+          return (
+            '<tr data-partner-row="' + escapeHtml(row.partner) + '">' +
+              '<td>' + escapeHtml(row.partner) + '</td>' +
+              '<td>' + row.matches + '</td>' +
+              '<td>' + escapeHtml(wlText) + '</td>' +
+              '<td class="' + winPctCls + '">' + escapeHtml(winPctText) + '</td>' +
+              '<td class="' + netDiffClass(row.avg_team_net_diff) + '">' + formatSignedAvg(row.avg_team_net_diff) + '</td>' +
+              '<td class="' + netDiffClass(row.avg_me_net_diff) + '">' + formatSignedAvg(row.avg_me_net_diff) + '</td>' +
+              '<td>' + escapeHtml(gpText) + '</td>' +
+              '<td>' + escapeHtml(workloadText) + '</td>' +
+            '</tr>'
+          );
+        }).join('');
+
+        return (
+          '<h2 class="section-title">Partner Chemistry</h2>' +
+          '<div class="card" data-section="partner-chemistry">' +
+            '<div class="table-scroll">' +
+              '<table class="stats-table chemistry-table">' +
+                '<thead>' +
+                  '<tr>' +
+                    '<th>Partner</th>' +
+                    '<th>Matches</th>' +
+                    '<th>Completed W-L</th>' +
+                    '<th>Win %</th>' +
+                    '<th>Avg Our Team Net Differential</th>' +
+                    '<th>Avg Me Net Differential</th>' +
+                    '<th>Golden Point %</th>' +
+                    '<th>Me / Partner Share</th>' +
+                  '</tr>' +
+                '</thead>' +
+                '<tbody>' + rowsHtml + '</tbody>' +
+              '</table>' +
+            '</div>' +
+            '<div class="stats-note">W-L and Win % count Completed matches only. Averages, Golden Point %, and Me vs. Partner workload share include all saved Match Records.</div>' +
+          '</div>'
+        );
+      }
+
       function renderAggregateStats(stats) {
         var contentEl = document.getElementById('stats-content');
         if (!contentEl) return;
@@ -3763,8 +3891,10 @@
               '</tbody>' +
             '</table>' +
           '</div>' +
+          renderCareerClutchSection(stats.career_clutch) +
           renderEfficiencyQuadrantCard(stats.efficiency_profile) +
-          renderFormTrendCard(stats.form_trend);
+          renderFormTrendCard(stats.form_trend) +
+          renderPartnerChemistrySection(stats.partner_chemistry, stats.selected_partner);
       }
 
       function setStatusText(text) {
