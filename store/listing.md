@@ -17,6 +17,7 @@ Store (`https://apps.repebble.com` / `https://appstore-api.repebble.com`).
 | Support / Bugs  | `https://github.com/SamWolfs/padel-stats-tracker/issues` |
 | License         | MIT (`LICENSE`)                                        |
 | Description     | [description.txt](./description.txt)                   |
+| Release Notes   | [release_notes.txt](./release_notes.txt)               |
 
 ## Assets
 
@@ -63,13 +64,13 @@ pebble publish \
     store/screenshots/emery_02_summary.png \
     store/screenshots/emery_03_menu.png \
     store/screenshots/emery_04_settings.png \
-  --release-notes "Initial release for Pebble Time 2 (emery) with bundled offline companion."
+  --release-notes "$(cat store/release_notes.txt)"
 ```
 
 ### Subsequent Release Updates
 
-1. Bump `"version"` in `package.json` (never change `pebble.uuid`) and update
-   `CHANGELOG.md`.
+1. Bump `"version"` in `package.json` (never change `pebble.uuid`), update
+   `CHANGELOG.md`, and update `store/release_notes.txt`.
 2. Build and upload the new release:
 
 ```bash
@@ -78,7 +79,7 @@ pebble publish \
   --pbw build/*.pbw \
   --non-interactive \
   --is-published \
-  --release-notes "<release notes>"
+  --release-notes "$(cat store/release_notes.txt)"
 ```
 
 ### Updating Listing Metadata Without a New Release

@@ -174,6 +174,7 @@ All store assets and listing metadata live under [`store/`](./store/listing.md):
   `store/icon-144x144.png` (`iconLarge`)
 - `emery` (`200x228`) screenshots: `store/screenshots/emery_*.png`
 - Store description: [`store/description.txt`](./store/description.txt)
+- Release notes: [`store/release_notes.txt`](./store/release_notes.txt)
 
 ### Publish via `pebble publish` (Recommended)
 
@@ -205,7 +206,7 @@ pebble publish \
   --icon-small store/icon-80x80.png \
   --icon-large store/icon-144x144.png \
   --screenshots store/screenshots/emery_*.png \
-  --release-notes "Initial release for Pebble Time 2 (emery) with bundled offline companion."
+  --release-notes "$(cat store/release_notes.txt)"
 ```
 
 For **subsequent releases** or metadata-only edits (`pebble app-update`), see

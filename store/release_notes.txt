@@ -1,0 +1,5 @@
+Initial release of Padel Stats for Pebble Time 2 (emery) with a bundled offline companion for the Core Pebble mobile app:
+- Eyes-free on-court tracking for all 6 padel point outcomes (Me, Partner, and Opponents Winners and Unforced Errors) with outcome-bound haptics, 400ms debounce, and double-BACK exit protection.
+- Deterministic padel scoring engine supporting Best of 3, Best of 3 + Super-Tiebreak, and Open-Ended formats, Golden Point or Advantage deuce rules, 6-6 tiebreaks, and multi-step Undo across every scoring boundary.
+- Crash-safe active match persistence and a 10-match offline flash sync queue with automatic AppMessage syncing on reconnect.
+- Bundled offline Manifest v2 phone companion (zero servers, no internet permission required) with light/dark theme support, match history, per-set breakdowns, partner/opponents/notes metadata, partner-filtered aggregate stats, remappable 1-to-1 button mappings, watch settings, and JSON/CSV backup & restore.
