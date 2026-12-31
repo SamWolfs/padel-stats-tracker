@@ -289,7 +289,9 @@ var CSV_HEADERS = [
   'partner_net_differential',
   'team_net_differential',
   'total_points',
-  'notes'
+  'notes',
+  'opponents_net_differential',
+  'duration_seconds'
 ];
 
 var FORMAT_LABELS = {
@@ -369,6 +371,12 @@ function serializeMatchesCsv(records) {
     if (rec.status === scoring.MatchStatus.COMPLETED) {
       resultLabel = detailed.state.our_team_won ? 'Win' : 'Loss';
     }
+    var durationSeconds = (typeof rec.start_timestamp === 'number' &&
+      typeof rec.end_timestamp === 'number' &&
+      rec.start_timestamp > 0 &&
+      rec.end_timestamp > rec.start_timestamp)
+      ? (rec.end_timestamp - rec.start_timestamp)
+      : '';
     lines.push(formatCsvRow([
       rec.match_id,
       formatIsoTimestamp(ts),
@@ -390,7 +398,9 @@ function serializeMatchesCsv(records) {
       detailed.net_diff.partner,
       detailed.net_diff.team,
       detailed.total_points,
-      typeof rec.notes === 'string' ? rec.notes : ''
+      typeof rec.notes === 'string' ? rec.notes : '',
+      detailed.net_diff.opponents,
+      durationSeconds
     ]));
   }
   return lines.join('\r\n') + '\r\n';

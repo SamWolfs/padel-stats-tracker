@@ -94,6 +94,7 @@ function computeAggregateStats(records, options) {
   var meNet = meWinners - meUe;
   var partnerNet = partnerWinners - partnerUe;
   var teamNet = teamWinners - teamUe;
+  var oppNet = oppWinners - oppUe;
 
   var winRate = completedMatches > 0 ? (wins / completedMatches) : null;
   var winRatePct = completedMatches > 0 ? (Math.round((wins / completedMatches) * 1000) / 10) : null;
@@ -114,7 +115,7 @@ function computeAggregateStats(records, options) {
       me: { winners: meWinners, unforced_errors: meUe, net_diff: meNet },
       partner: { winners: partnerWinners, unforced_errors: partnerUe, net_diff: partnerNet },
       team: { winners: teamWinners, unforced_errors: teamUe, net_diff: teamNet },
-      opponents: { winners: oppWinners, unforced_errors: oppUe },
+      opponents: { winners: oppWinners, unforced_errors: oppUe, net_diff: oppNet },
       total_points: totalPoints
     },
     averages: {
@@ -135,7 +136,8 @@ function computeAggregateStats(records, options) {
       },
       opponents: {
         winners: totalMatches > 0 ? (oppWinners / div) : 0,
-        unforced_errors: totalMatches > 0 ? (oppUe / div) : 0
+        unforced_errors: totalMatches > 0 ? (oppUe / div) : 0,
+        net_diff: totalMatches > 0 ? (oppNet / div) : 0
       },
       points_per_match: totalMatches > 0 ? (totalPoints / div) : 0
     }

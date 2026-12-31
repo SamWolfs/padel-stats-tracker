@@ -714,6 +714,66 @@
       color: var(--text);
     }
 
+    .progression-disclosure {
+      margin: 18px 0 12px;
+    }
+
+    .progression-summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      cursor: pointer;
+      list-style: none;
+      user-select: none;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .progression-summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .progression-summary:hover {
+      border-color: var(--accent);
+      background: var(--surface-alt);
+    }
+
+    .progression-summary-title {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .progression-summary-title::before {
+      content: '\25B8';
+      font-size: 12px;
+      color: var(--accent);
+      transition: transform 0.15s ease;
+    }
+
+    .progression-disclosure[open] .progression-summary-title::before {
+      transform: rotate(90deg);
+    }
+
+    .progression-summary-meta {
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progression-body {
+      margin-top: 10px;
+    }
+
     [hidden] {
       display: none !important;
     }
@@ -1166,6 +1226,27 @@
         return month + ' ' + day + ', ' + year + ' · ' + hours + ':' + mins;
       }
 
+      function formatMatchDuration(startTs, endTs) {
+        if (typeof startTs !== 'number' || typeof endTs !== 'number' ||
+            startTs <= 0 || endTs <= startTs) {
+          return '';
+        }
+        var totalSecs = Math.round(endTs - startTs);
+        if (totalSecs <= 0) {
+          return '';
+        }
+        if (totalSecs < 60) {
+          return totalSecs + 's';
+        }
+        var totalMins = Math.floor(totalSecs / 60);
+        var hours = Math.floor(totalMins / 60);
+        var mins = totalMins % 60;
+        if (hours > 0) {
+          return mins > 0 ? (hours + 'h ' + mins + 'm') : (hours + 'h');
+        }
+        return mins + 'm';
+      }
+
       function formatNetDiff(val) {
         if (val > 0) return '+' + val;
         return String(val);
@@ -1225,6 +1306,9 @@
         var oppW = stats[5] || 0;
         var teamW = meW + ptrW;
         var teamUE = meUE + ptrUE;
+        var oppNet = netDiff && typeof netDiff.opponents === 'number'
+          ? netDiff.opponents
+          : (oppW - oppUE);
 
         return (
           '<table class="stats-table">' +
@@ -1253,7 +1337,7 @@
                 '<td>Opponents</td>' +
                 '<td class="col-w">' + oppW + '</td>' +
                 '<td class="col-ue">' + oppUE + '</td>' +
-                '<td class="match-date">--</td>' +
+                '<td class="' + netDiffClass(oppNet) + '">' + formatNetDiff(oppNet) + '</td>' +
               '</tr>' +
               '<tr class="team-row">' +
                 '<td>Our Team</td>' +
@@ -1436,6 +1520,11 @@
           );
         }).join('');
 
+        var durationText = formatMatchDuration(match.start_timestamp, match.end_timestamp);
+        var durationHtml = durationText
+          ? '<span class="match-duration">Duration: ' + escapeHtml(durationText) + '</span>'
+          : '';
+
         contentEl.innerHTML =
           '<div class="card">' +
             '<div class="match-card-top">' +
@@ -1445,6 +1534,7 @@
             '<div class="set-score-line">' + renderSetChips(detail.sets) + '</div>' +
             '<div class="match-meta-row">' +
               '<span>Status: ' + escapeHtml(STATUS_LABELS[match.status] || 'Incomplete') + '</span>' +
+              durationHtml +
               '<span>Total Points: ' + detail.total_points + '</span>' +
             '</div>' +
             renderDetailMetaBlock(match) +
@@ -1453,8 +1543,17 @@
           '<div class="card">' + renderStatsTable(detail.state.stats, detail.net_diff) + '</div>' +
           '<h2 class="section-title">Per-Set Breakdown</h2>' +
           perSetHtml +
-          '<h2 class="section-title">Score Progression</h2>' +
-          progressionHtml;
+          '<details class="progression-disclosure">' +
+            '<summary class="progression-summary">' +
+              '<span class="progression-summary-title">Score Progression</span>' +
+              '<span class="progression-summary-meta">' +
+                detail.total_points + (detail.total_points === 1 ? ' pt' : ' pts') +
+              '</span>' +
+            '</summary>' +
+            '<div class="progression-body">' +
+              progressionHtml +
+            '</div>' +
+          '</details>';
       }
 
       function renderPartnerFilterOptions(partners, selectedPartner) {
@@ -1547,7 +1646,7 @@
                   '<td>Opponents</td>' +
                   '<td class="col-w">' + formatAvg(avg.opponents.winners) + '</td>' +
                   '<td class="col-ue">' + formatAvg(avg.opponents.unforced_errors) + '</td>' +
-                  '<td class="match-date">--</td>' +
+                  '<td class="' + netDiffClass(avg.opponents.net_diff) + '">' + formatSignedAvg(avg.opponents.net_diff) + '</td>' +
                 '</tr>' +
                 '<tr class="team-row">' +
                   '<td>Our Team</td>' +

@@ -327,15 +327,21 @@ function netDiffTeam(state) {
   return netDiffMe(state) + netDiffPartner(state);
 }
 
+function netDiffOpponents(state) {
+  return state.stats[PointOutcome.OPP_WINNER] - state.stats[PointOutcome.OPP_UE];
+}
+
 var POINT_LABELS = ['0', '15', '30', '40', 'Ad'];
 
 function computeNetDiffFromStats(stats) {
   var me = stats[PointOutcome.ME_WINNER] - stats[PointOutcome.ME_UE];
   var partner = stats[PointOutcome.PARTNER_WINNER] - stats[PointOutcome.PARTNER_UE];
+  var opponents = stats[PointOutcome.OPP_WINNER] - stats[PointOutcome.OPP_UE];
   return {
     me: me,
     partner: partner,
-    team: me + partner
+    team: me + partner,
+    opponents: opponents
   };
 }
 
@@ -369,7 +375,7 @@ function replayDetailed(log) {
         is_super_tiebreak: false,
         is_complete: false,
         stats: [0, 0, 0, 0, 0, 0],
-        net_diff: { me: 0, partner: 0, team: 0 },
+        net_diff: { me: 0, partner: 0, team: 0, opponents: 0 },
         total_points: 0,
         games: []
       });
@@ -528,6 +534,7 @@ module.exports = {
   netDiffMe: netDiffMe,
   netDiffPartner: netDiffPartner,
   netDiffTeam: netDiffTeam,
+  netDiffOpponents: netDiffOpponents,
   packHistory: packHistory,
   unpackHistory: unpackHistory
 };
