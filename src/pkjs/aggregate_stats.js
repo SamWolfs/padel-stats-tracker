@@ -31,11 +31,47 @@ function collectPartners(records) {
   return partners;
 }
 
+function compareMatchesOldestFirst(a, b) {
+  var ta = (a.end_timestamp || a.start_timestamp || 0);
+  var tb = (b.end_timestamp || b.start_timestamp || 0);
+  if (ta !== tb) {
+    return ta - tb;
+  }
+  var sa = a.start_timestamp || 0;
+  var sb = b.start_timestamp || 0;
+  if (sa !== sb) {
+    return sa - sb;
+  }
+  return (a.match_id || 0) - (b.match_id || 0);
+}
+
+function roundPct(numerator, denominator) {
+  if (denominator <= 0) {
+    return 0;
+  }
+  return Math.round((numerator / denominator) * 1000) / 10;
+}
+
 function computeAggregateStats(records, options) {
   var list = Array.isArray(records) ? records : [];
   var opts = options && typeof options === 'object' ? options : {};
   var selectedPartner = typeof opts.partner === 'string' ? opts.partner.trim() : '';
   var partners = collectPartners(list);
+
+  var filtered = [];
+  var i;
+  for (i = 0; i < list.length; i += 1) {
+    var candidate = list[i];
+    if (!candidate) {
+      continue;
+    }
+    var candidatePartner = typeof candidate.partner === 'string' ? candidate.partner.trim() : '';
+    if (selectedPartner && candidatePartner !== selectedPartner) {
+      continue;
+    }
+    filtered.push(candidate);
+  }
+  filtered.sort(compareMatchesOldestFirst);
 
   var totalMatches = 0;
   var completedMatches = 0;
@@ -52,27 +88,28 @@ function computeAggregateStats(records, options) {
   var oppUe = 0;
   var totalPoints = 0;
 
-  var O = scoring.PointOutcome;
-  var i;
-  for (i = 0; i < list.length; i += 1) {
-    var rec = list[i];
-    if (!rec) {
-      continue;
-    }
-    var recPartner = typeof rec.partner === 'string' ? rec.partner.trim() : '';
-    if (selectedPartner && recPartner !== selectedPartner) {
-      continue;
-    }
+  var efficiencyProfile = [];
+  var formTrend = [];
 
+  var O = scoring.PointOutcome;
+  for (i = 0; i < filtered.length; i += 1) {
+    var rec = filtered[i];
+    var recPartner = typeof rec.partner === 'string' ? rec.partner.trim() : '';
     var state = scoring.replayRecord(rec);
     totalMatches += 1;
 
+    var resultLabel = null;
+    var ourTeamWon = null;
     if (rec.status === scoring.MatchStatus.COMPLETED) {
       completedMatches += 1;
       if (state.our_team_won) {
         wins += 1;
+        resultLabel = 'win';
+        ourTeamWon = true;
       } else {
         losses += 1;
+        resultLabel = 'loss';
+        ourTeamWon = false;
       }
     } else if (rec.status === scoring.MatchStatus.INCOMPLETE) {
       incompleteMatches += 1;
@@ -80,13 +117,50 @@ function computeAggregateStats(records, options) {
       openEndedMatches += 1;
     }
 
-    meWinners += state.stats[O.ME_WINNER];
-    meUe += state.stats[O.ME_UE];
-    partnerWinners += state.stats[O.PARTNER_WINNER];
-    partnerUe += state.stats[O.PARTNER_UE];
-    oppWinners += state.stats[O.OPP_WINNER];
-    oppUe += state.stats[O.OPP_UE];
+    var mMeW = state.stats[O.ME_WINNER];
+    var mMeUe = state.stats[O.ME_UE];
+    var mPartnerW = state.stats[O.PARTNER_WINNER];
+    var mPartnerUe = state.stats[O.PARTNER_UE];
+    var mOppW = state.stats[O.OPP_WINNER];
+    var mOppUe = state.stats[O.OPP_UE];
+
+    meWinners += mMeW;
+    meUe += mMeUe;
+    partnerWinners += mPartnerW;
+    partnerUe += mPartnerUe;
+    oppWinners += mOppW;
+    oppUe += mOppUe;
     totalPoints += rec.history_len;
+
+    var mTeamW = mMeW + mPartnerW;
+    var mTeamUe = mMeUe + mPartnerUe;
+    var mTeamNet = mTeamW - mTeamUe;
+    var mPoints = mMeW + mPartnerW + mOppUe + mMeUe + mPartnerUe + mOppW;
+    var mWinnerPct = roundPct(mTeamW, mPoints);
+    var mUnforcedErrorPct = roundPct(mTeamUe, mPoints);
+    var mTimestamp = rec.end_timestamp || rec.start_timestamp || 0;
+
+    efficiencyProfile.push({
+      match_id: rec.match_id,
+      timestamp: mTimestamp,
+      status: rec.status,
+      result: resultLabel,
+      our_team_won: ourTeamWon,
+      partner: recPartner,
+      winner_pct: mWinnerPct,
+      unforced_error_pct: mUnforcedErrorPct
+    });
+
+    formTrend.push({
+      match_id: rec.match_id,
+      timestamp: mTimestamp,
+      status: rec.status,
+      result: resultLabel,
+      partner: recPartner,
+      net_diff: mTeamNet,
+      winner_pct: mWinnerPct,
+      unforced_error_pct: mUnforcedErrorPct
+    });
   }
 
   var teamWinners = meWinners + partnerWinners;
@@ -140,7 +214,9 @@ function computeAggregateStats(records, options) {
         net_diff: totalMatches > 0 ? (oppNet / div) : 0
       },
       points_per_match: totalMatches > 0 ? (totalPoints / div) : 0
-    }
+    },
+    efficiency_profile: efficiencyProfile,
+    form_trend: formTrend
   };
 }
 

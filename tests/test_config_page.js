@@ -1529,6 +1529,221 @@ test('config.html wraps Score Progression in a collapsed-by-default <details> di
   assert.match(lines[2], /^1301,.*,-1,1800$/);
 });
 
+test('config.html renders Efficiency Profile Quadrant inline SVG with tactical zones, status markers, theme variables, and Partner filter scoping', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+
+  // Match 1401: Completed WIN with Alex (high Winner %, low Unforced Error % -> Aggressive)
+  const histWin = [];
+  for (let i = 0; i < 36; i += 1) histWin.push(O.ME_WINNER);
+  for (let i = 0; i < 12; i += 1) histWin.push(O.OPP_UE);
+
+  // Match 1402: Completed LOSS with Alex (low Winner %, high Unforced Error % -> Slump)
+  const histLoss = [];
+  for (let i = 0; i < 36; i += 1) histLoss.push(O.ME_UE);
+  for (let i = 0; i < 12; i += 1) histLoss.push(O.OPP_WINNER);
+
+  // Match 1403: Incomplete with Sam (balanced -> Control/High-Risk)
+  const histInc = [O.ME_WINNER, O.PARTNER_WINNER, O.ME_UE, O.OPP_WINNER];
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1401, startTs: 1701000000, endTs: 1701001800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: histWin
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1402, startTs: 1701010000, endTs: 1701011800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: histLoss
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1403, startTs: 1701020000, endTs: 1701021800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: histInc
+  }));
+  store.updateMatchMetadata(1401, { partner: 'Alex' });
+  store.updateMatchMetadata(1402, { partner: 'Alex' });
+  store.updateMatchMetadata(1403, { partner: 'Sam' });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+
+  const statsHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(statsHtml, /Efficiency Profile Quadrant/);
+
+  const quadMatch = statsHtml.match(/<svg\b[^>]*data-chart="efficiency-quadrant"[^>]*>[\s\S]*?<\/svg>/);
+  assert.ok(quadMatch, 'Efficiency Profile Quadrant inline <svg> must be rendered');
+  const quadSvg = quadMatch[0];
+
+  // Must not contain NaN coordinates or external xmlns URLs
+  assert.doesNotMatch(quadSvg, /\bNaN\b/i, 'quadrant SVG must have no NaN coordinates');
+  assert.doesNotMatch(quadSvg, /https?:\/\//i, 'quadrant SVG must omit xmlns URL');
+
+  // Labeled tactical zones
+  assert.match(quadSvg, /Aggressive/);
+  assert.match(quadSvg, /Control/);
+  assert.match(quadSvg, /High-Risk/);
+  assert.match(quadSvg, /Slump/);
+
+  // Theme-aware CSS custom properties & distinct markers for win, loss, and non-completed
+  assert.match(quadSvg, /var\(--win\)/);
+  assert.match(quadSvg, /var\(--loss\)/);
+  assert.match(quadSvg, /var\(--warn\)/);
+
+  const circlesAll = [...quadSvg.matchAll(/<circle\b[^>]*data-match-id="(\d+)"[^>]*>/g)];
+  assert.equal(circlesAll.length, 3, 'all 3 matches must be plotted in All Partners view');
+
+  // Lower Unforced Error % sits higher (smaller SVG y coordinate): win (0% UE) < loss (75% UE)
+  const winCircle = circlesAll.find((m) => m[1] === '1401')[0];
+  const lossCircle = circlesAll.find((m) => m[1] === '1402')[0];
+  const winCy = Number(winCircle.match(/\bcy="([^"]+)"/)[1]);
+  const lossCy = Number(lossCircle.match(/\bcy="([^"]+)"/)[1]);
+  const winCx = Number(winCircle.match(/\bcx="([^"]+)"/)[1]);
+  const lossCx = Number(lossCircle.match(/\bcx="([^"]+)"/)[1]);
+  assert.ok(winCy < lossCy, 'lower Unforced Error % must sit higher (smaller SVG cy)');
+  assert.ok(winCx > lossCx, 'higher Winner % must sit further right (larger SVG cx)');
+
+  // Filter by Partner "Sam" -> single point rendered cleanly with no NaN
+  page.elements.get('stats-partner-filter').change('Sam');
+  await page.flushMicrotasks();
+  const samHtml = page.elements.get('stats-content').innerHTML;
+  const samQuadMatch = samHtml.match(/<svg\b[^>]*data-chart="efficiency-quadrant"[^>]*>[\s\S]*?<\/svg>/);
+  assert.ok(samQuadMatch, 'single-match Partner filter must still render quadrant SVG');
+  assert.doesNotMatch(samQuadMatch[0], /\bNaN\b/i, 'single-match quadrant SVG must have no NaN coordinates');
+  const samCircles = [...samQuadMatch[0].matchAll(/<circle\b[^>]*data-match-id="(\d+)"[^>]*>/g)];
+  assert.equal(samCircles.length, 1);
+  assert.equal(samCircles[0][1], '1403');
+});
+
+test('config.html renders Form Trend Over Time inline SVG with series toggles, Partner filter, and edge cases (0 matches, 1 match, identical timestamps)', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // Edge case 1: 0 matches -> empty state with no broken SVGs or NaN
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+  const emptyHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(emptyHtml, /No Aggregate Stats Yet/);
+  assert.doesNotMatch(emptyHtml, /<svg\b/i, '0-match empty state should not render empty charts');
+  assert.doesNotMatch(emptyHtml, /\bNaN\b/i);
+
+  const O = scoring.PointOutcome;
+  // Sync 1 match first -> single dot without divide-by-zero
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1501, startTs: 1702000000, endTs: 1702001800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER, O.PARTNER_WINNER, O.ME_UE, O.OPP_UE] // Team Net +1, W 50%, UE 25%
+  }));
+  store.updateMatchMetadata(1501, { partner: 'Alex' });
+  await page.window.PadelCompanion.refreshAggregateStats();
+  await page.flushMicrotasks();
+
+  const oneMatchHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(oneMatchHtml, /Form Trend Over Time/);
+  const oneTrendMatch = oneMatchHtml.match(/<svg\b[^>]*data-chart="form-trend"[^>]*>[\s\S]*?<\/svg>/);
+  assert.ok(oneTrendMatch, 'single-match Form Trend SVG must render');
+  assert.doesNotMatch(oneTrendMatch[0], /\bNaN\b/i, 'single-match Form Trend SVG must have no NaN');
+  assert.doesNotMatch(oneTrendMatch[0], /https?:\/\//i, 'Form Trend SVG must omit xmlns URL');
+  assert.match(oneTrendMatch[0], /data-series="net_diff"/);
+  assert.match(oneTrendMatch[0], /data-series="winner_pct"/);
+  assert.match(oneTrendMatch[0], /data-series="unforced_error_pct"/);
+  // Single match renders valid circles for all 3 series
+  const oneNetGroup = oneTrendMatch[0].match(/<g\b[^>]*data-series="net_diff"[^>]*>[\s\S]*?<\/g>/);
+  assert.ok(oneNetGroup && /<circle\b/.test(oneNetGroup[0]), 'single-match net_diff series must render a valid dot');
+
+  // Add 2 more matches with IDENTICAL timestamps (1702001800) + a different Partner
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1502, startTs: 1702000000, endTs: 1702001800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_UE, O.PARTNER_UE, O.ME_UE, O.OPP_WINNER] // Team Net -3, W 0%, UE 75%
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1503, startTs: 1702000000, endTs: 1702001800,
+    format: scoring.MatchFormat.OPEN_ENDED, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history: [O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.PARTNER_WINNER] // Team Net +4, W 100%, UE 0%
+  }));
+  store.updateMatchMetadata(1502, { partner: 'Alex' });
+  store.updateMatchMetadata(1503, { partner: 'Sam' });
+
+  await page.window.PadelCompanion.refreshAggregateStats();
+  await page.flushMicrotasks();
+
+  const statsContentEl = page.elements.get('stats-content');
+  const multiHtml = statsContentEl.innerHTML;
+  const multiTrend = multiHtml.match(/<svg\b[^>]*data-chart="form-trend"[^>]*>[\s\S]*?<\/svg>/)[0];
+  assert.doesNotMatch(multiTrend, /\bNaN\b/i, 'identical-timestamp Form Trend SVG must have no NaN');
+  assert.match(multiTrend, /var\(--accent\)/);
+  assert.match(multiTrend, /var\(--win\)/);
+  assert.match(multiTrend, /var\(--loss\)/);
+
+  // Oldest-to-newest order across identical timestamps (1501, 1502, 1503) has increasing x coordinates
+  const netGroup = multiTrend.match(/<g\b[^>]*data-series="net_diff"[^>]*>[\s\S]*?<\/g>/)[0];
+  assert.match(netGroup, /<polyline\b/, 'multi-match trend must render connecting polyline');
+  const netCircles = [...netGroup.matchAll(/<circle\b[^>]*data-match-id="(\d+)"[^>]*cx="([^"]+)"[^>]*>/g)];
+  assert.deepEqual(netCircles.map((m) => m[1]), ['1501', '1502', '1503']);
+  const xs = netCircles.map((m) => Number(m[2]));
+  assert.ok(xs[0] < xs[1] && xs[1] < xs[2], 'identical-timestamp matches must advance strictly left-to-right');
+
+  // Helper to click a delegated series toggle button inside #stats-content
+  function clickSeriesToggle(seriesKey) {
+    const btn = createFakeElement('', 'BUTTON');
+    btn.setAttribute('data-trend-series', seriesKey);
+    btn.parentNode = statsContentEl;
+    statsContentEl.dispatchEvent({ type: 'click', target: btn });
+  }
+
+  // Toggle off Winner % -> winner_pct series disappears while others remain
+  clickSeriesToggle('winner_pct');
+  const afterHideWin = statsContentEl.innerHTML;
+  const svgHideWin = afterHideWin.match(/<svg\b[^>]*data-chart="form-trend"[^>]*>[\s\S]*?<\/svg>/)[0];
+  assert.doesNotMatch(svgHideWin, /data-series="winner_pct"/);
+  assert.match(svgHideWin, /data-series="net_diff"/);
+  assert.match(svgHideWin, /data-series="unforced_error_pct"/);
+  assert.match(afterHideWin, /data-trend-series="winner_pct"[^>]*aria-pressed="false"/);
+
+  // Toggle off remaining two series -> valid SVG with no NaN and all series hidden message
+  clickSeriesToggle('net_diff');
+  clickSeriesToggle('unforced_error_pct');
+  const svgAllHidden = statsContentEl.innerHTML.match(/<svg\b[^>]*data-chart="form-trend"[^>]*>[\s\S]*?<\/svg>/)[0];
+  assert.doesNotMatch(svgAllHidden, /\bNaN\b/i);
+  assert.doesNotMatch(svgAllHidden, /data-series="net_diff"/);
+  assert.doesNotMatch(svgAllHidden, /data-series="unforced_error_pct"/);
+
+  // Toggle Winner % back on -> winner_pct reappears
+  clickSeriesToggle('winner_pct');
+  const svgShowWin = statsContentEl.innerHTML.match(/<svg\b[^>]*data-chart="form-trend"[^>]*>[\s\S]*?<\/svg>/)[0];
+  assert.match(svgShowWin, /data-series="winner_pct"/);
+  assert.match(statsContentEl.innerHTML, /data-trend-series="winner_pct"[^>]*aria-pressed="true"/);
+
+  // Partner filter ("Alex") re-renders both charts with only Alex's 2 matches (1501, 1502)
+  page.elements.get('stats-partner-filter').change('Alex');
+  await page.flushMicrotasks();
+  const alexHtml = statsContentEl.innerHTML;
+  const alexQuad = alexHtml.match(/<svg\b[^>]*data-chart="efficiency-quadrant"[^>]*>[\s\S]*?<\/svg>/)[0];
+  const alexTrend = alexHtml.match(/<svg\b[^>]*data-chart="form-trend"[^>]*>[\s\S]*?<\/svg>/)[0];
+  const alexQuadIds = [...alexQuad.matchAll(/<circle\b[^>]*data-match-id="(\d+)"[^>]*>/g)].map((m) => m[1]);
+  const alexTrendIds = [...alexTrend.matchAll(/<circle\b[^>]*data-match-id="(\d+)"[^>]*>/g)].map((m) => m[1]);
+  assert.deepEqual(alexQuadIds, ['1501', '1502']);
+  assert.deepEqual(alexTrendIds, ['1501', '1502']);
+});
+
 function clickDelegated(containerEl, attrs) {
   const buttonEl = {
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
