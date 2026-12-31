@@ -210,10 +210,12 @@ test('configmessage serves chronological Match History and detailed Match Detail
   // Chronological newest-first
   assert.equal(historyReply.matches[0].match_id, 200);
   assert.equal(historyReply.matches[0].status, scoring.MatchStatus.OPEN_ENDED);
+  assert.equal(historyReply.matches[0].net_diff.opponents, -1);
   assert.deepEqual(historyReply.matches[0].sets, [{ my_games: 1, opp_games: 0, is_tiebreak: false, is_super_tiebreak: false }]);
   assert.equal(historyReply.matches[1].match_id, 100);
   assert.equal(historyReply.matches[1].status, scoring.MatchStatus.COMPLETED);
   assert.equal(historyReply.matches[1].our_team_won, true);
+  assert.equal(historyReply.matches[1].net_diff.opponents, 0);
   assert.deepEqual(historyReply.matches[1].sets, [
     { my_games: 6, opp_games: 0, is_tiebreak: false, is_super_tiebreak: false },
     { my_games: 6, opp_games: 0, is_tiebreak: false, is_super_tiebreak: false }
@@ -227,6 +229,8 @@ test('configmessage serves chronological Match History and detailed Match Detail
   assert.equal(detailReply.detail.sets[0].my_games, 6);
   assert.equal(detailReply.detail.sets[0].stats[O.ME_WINNER], 12);
   assert.equal(detailReply.detail.net_diff.team, 48);
+  assert.equal(detailReply.detail.net_diff.opponents, 0);
+  assert.equal(detailReply.detail.sets[0].net_diff.opponents, 0);
   assert.equal(detailReply.detail.sets[0].games.length, 6);
 
   let missingReply = null;
@@ -681,7 +685,7 @@ test('export_csv returns RFC 4180 summary table with filename and edited metadat
   assert.equal(csvReply.match_count, 1);
   assert.match(csvReply.filename, /^padel-stats-matches-\d{4}-\d{2}-\d{2}\.csv$/);
   assert.match(csvReply.mime_type, /^text\/csv/);
-  assert.match(csvReply.content, /^match_id,date,format,/);
+  assert.match(csvReply.content, /^match_id,date,format,.*notes,opponents_net_differential,duration_seconds\r\n/);
   assert.ok(csvReply.content.includes('"Marco, Luis"'));
-  assert.ok(csvReply.content.includes('"Said ""great lob""\nNext set tighter"'));
+  assert.ok(csvReply.content.includes('"Said ""great lob""\nNext set tighter",0,1800\r\n'));
 });

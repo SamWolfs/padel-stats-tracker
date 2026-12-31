@@ -63,6 +63,21 @@ test('serializeBackupJson exports schema metadata and Match Records with both pa
   assert.equal(exported.opponents, 'Marco & Luis');
   assert.equal(exported.court, 'Club Central Court 2');
   assert.equal(exported.notes, 'Windy match, strong lobs');
+  assert.deepEqual(Object.keys(exported).sort(), [
+    'court',
+    'deuce_rule',
+    'end_timestamp',
+    'format',
+    'history_len',
+    'match_id',
+    'notes',
+    'opponents',
+    'packed_history',
+    'partner',
+    'points',
+    'start_timestamp',
+    'status'
+  ]);
 });
 
 test('parseAndValidateBackup round-trips exported JSON and supports points-only records', () => {
@@ -249,7 +264,9 @@ test('serializeMatchesCsv outputs RFC 4180 flat summary table escaping commas, q
     'partner_net_differential',
     'team_net_differential',
     'total_points',
-    'notes'
+    'notes',
+    'opponents_net_differential',
+    'duration_seconds'
   ]);
 
   // Match 1: Completed Super-Tiebreak WIN (6-0, 0-6, 10-2 STB)
@@ -288,12 +305,39 @@ test('serializeMatchesCsv outputs RFC 4180 flat summary table escaping commas, q
     notes: ''
   });
 
-  const csv = backup.serializeMatchesCsv([rec1, rec2]);
+  // Match 3: Missing start_timestamp -> blank duration_seconds
+  const rec3 = makeSampleRecord({
+    match_id: 203,
+    start_timestamp: 0,
+    end_timestamp: 1700011200,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.OPP_WINNER, O.OPP_UE]
+  });
+
+  // Match 4: Zero-length match (end_timestamp === start_timestamp) -> blank duration_seconds
+  const rec4 = makeSampleRecord({
+    match_id: 204,
+    start_timestamp: 1700010000,
+    end_timestamp: 1700010000,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.ME_WINNER]
+  });
+
+  // Match 5: Inverted timestamps (end_timestamp < start_timestamp) -> blank duration_seconds
+  const rec5 = makeSampleRecord({
+    match_id: 205,
+    start_timestamp: 1700011200,
+    end_timestamp: 1700010000,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.OPP_WINNER]
+  });
+
+  const csv = backup.serializeMatchesCsv([rec1, rec2, rec3, rec4, rec5]);
   assert.ok(csv.includes('\r\n'), 'RFC 4180 CSV uses CRLF line endings');
   assert.ok(csv.includes('"Marco ""El Rayo"" & Luis"'), 'embedded double quotes must be doubled per RFC 4180');
 
   const rows = parseRfc4180Csv(csv);
-  assert.equal(rows.length, 3);
+  assert.equal(rows.length, 6);
 
   const r1 = rows[1];
   assert.equal(r1[0], '201');
@@ -317,6 +361,8 @@ test('serializeMatchesCsv outputs RFC 4180 flat summary table escaping commas, q
   assert.equal(r1[18], '32'); // team_net_differential (23 + 9)
   assert.equal(r1[19], '60'); // total_points
   assert.equal(r1[20], 'Line 1, with comma\nLine 2 "quoted" shot');
+  assert.equal(r1[21], '24');   // opponents_net_differential (24 - 0)
+  assert.equal(r1[22], '3600'); // duration_seconds
 
   const r2 = rows[2];
   assert.equal(r2[0], '202');
@@ -331,4 +377,21 @@ test('serializeMatchesCsv outputs RFC 4180 flat summary table escaping commas, q
   assert.equal(r2[16], '0');
   assert.equal(r2[18], '0');
   assert.equal(r2[19], '3');
+  assert.equal(r2[21], '-1');   // opponents_net_differential (0 - 1)
+  assert.equal(r2[22], '1200'); // duration_seconds
+
+  const r3 = rows[3];
+  assert.equal(r3[0], '203');
+  assert.equal(r3[21], '0');
+  assert.equal(r3[22], '');
+
+  const r4 = rows[4];
+  assert.equal(r4[0], '204');
+  assert.equal(r4[21], '0');
+  assert.equal(r4[22], '');
+
+  const r5 = rows[5];
+  assert.equal(r5[0], '205');
+  assert.equal(r5[21], '1');
+  assert.equal(r5[22], '');
 });

@@ -44,6 +44,8 @@ test('computeAggregateStats handles empty match list cleanly', () => {
   assert.equal(res.averages.team.winners, 0);
   assert.equal(res.averages.team.unforced_errors, 0);
   assert.equal(res.averages.team.net_diff, 0);
+  assert.equal(res.totals.opponents.net_diff, 0);
+  assert.equal(res.averages.opponents.net_diff, 0);
   assert.deepEqual(res.partners, []);
   assert.equal(res.selected_partner, '');
 });
@@ -111,6 +113,8 @@ test('computeAggregateStats excludes Incomplete and Open-Ended from W/L while in
   assertApprox(all.averages.team.net_diff, 10.8);
   assertApprox(all.averages.opponents.winners, 0.4);
   assertApprox(all.averages.opponents.unforced_errors, 0.8);
+  assert.equal(all.totals.opponents.net_diff, -2);
+  assertApprox(all.averages.opponents.net_diff, -0.4);
 
   // Filter by Partner "Alex"
   const alex = aggregateStats.computeAggregateStats(records, { partner: 'Alex' });
@@ -130,6 +134,8 @@ test('computeAggregateStats excludes Incomplete and Open-Ended from W/L while in
   assertApprox(alex.averages.team.winners, 52 / 3);
   assertApprox(alex.averages.team.unforced_errors, 16.0);
   assertApprox(alex.averages.team.net_diff, 4 / 3);
+  assert.equal(alex.totals.opponents.net_diff, 2);
+  assertApprox(alex.averages.opponents.net_diff, 2 / 3);
 
   // Filter by Partner "Sam"
   const sam = aggregateStats.computeAggregateStats(records, { partner: 'Sam' });
@@ -141,6 +147,8 @@ test('computeAggregateStats excludes Incomplete and Open-Ended from W/L while in
   assert.equal(sam.win_rate_pct, 100);
   assert.equal(sam.averages.me.winners, 48);
   assert.equal(sam.averages.team.net_diff, 48);
+  assert.equal(sam.totals.opponents.net_diff, 0);
+  assert.equal(sam.averages.opponents.net_diff, 0);
 });
 
 test('computeAggregateStats returns null win rate when only Incomplete and Open-Ended matches exist', () => {

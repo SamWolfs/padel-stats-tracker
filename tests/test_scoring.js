@@ -54,6 +54,9 @@ function assertMatchesExpected(log, state, expected, lastMilestone) {
   assert.equal(scoring.netDiffMe(state), expected.net_diff_me, 'net_diff_me');
   assert.equal(scoring.netDiffPartner(state), expected.net_diff_partner, 'net_diff_partner');
   assert.equal(scoring.netDiffTeam(state), expected.net_diff_team, 'net_diff_team');
+  const expectedOppNet = expected.stats[scoring.PointOutcome.OPP_WINNER] -
+    expected.stats[scoring.PointOutcome.OPP_UE];
+  assert.equal(scoring.netDiffOpponents(state), expectedOppNet, 'net_diff_opponents');
   if (lastMilestone !== undefined && expected.last_milestone !== undefined) {
     assert.equal(lastMilestone, MILESTONE_MAP[expected.last_milestone], 'last_milestone');
   }
@@ -152,6 +155,7 @@ test('replayDetailed captures per-set breakdowns and game/point progression accu
   assert.equal(detailed.sets[0].net_diff.me, 12);
   assert.equal(detailed.sets[0].net_diff.partner, 12);
   assert.equal(detailed.sets[0].net_diff.team, 24);
+  assert.equal(detailed.sets[0].net_diff.opponents, 0);
   assert.equal(detailed.sets[0].games.length, 6);
 
   // Set 2: 0-1, 1 game with 10 points showing Ad-In / Ad-Out progression
@@ -159,9 +163,11 @@ test('replayDetailed captures per-set breakdowns and game/point progression accu
   assert.equal(detailed.sets[1].my_games, 0);
   assert.equal(detailed.sets[1].opp_games, 1);
   assert.equal(detailed.sets[1].is_complete, false);
-  assert.equal(detailed.sets[1].net_diff.me, 0);      // 2 Me W - 2 Me UE
-  assert.equal(detailed.sets[1].net_diff.partner, -1); // 1 Ptr W - 2 Ptr UE
+  assert.equal(detailed.sets[1].net_diff.me, 0);        // 2 Me W - 2 Me UE
+  assert.equal(detailed.sets[1].net_diff.partner, -1);   // 1 Ptr W - 2 Ptr UE
   assert.equal(detailed.sets[1].net_diff.team, -1);
+  assert.equal(detailed.sets[1].net_diff.opponents, 1);  // 2 Opp W - 1 Opp UE
+  assert.equal(detailed.net_diff.opponents, 1);
   assert.equal(detailed.sets[1].games.length, 1);
   const g = detailed.sets[1].games[0];
   assert.equal(g.winner, 'opponents');

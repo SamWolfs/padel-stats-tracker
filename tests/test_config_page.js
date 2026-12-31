@@ -1329,3 +1329,203 @@ test('config.html supports automatic prefers-color-scheme light/dark themes and 
   assert.equal(remounted.documentElement.getAttribute('data-theme'), null);
 });
 
+test('config.html renders signed Opponents Net Differential in Match Detail overall, Per-Set, and Aggregate Stats tables', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // Match 1101:
+  // Set 1: 6-0 Us, with 2 Opp Winners and 0 Opp UE -> Opponents Net Differential = +2 (net-pos)
+  //   Game 1: 2 Opp W then 4 Me W -> 1-0
+  //   Games 2-6: 20 Me W -> 6-0
+  // Set 2: 1-0 Us, with 1 Opp Winner and 4 Opp UE -> Opponents Net Differential = -3 (net-neg)
+  //   Game 1: 1 Opp W + 4 Opp UE -> 1-0
+  // Overall: 3 Opp W, 4 Opp UE -> Opponents Net Differential = -1 (net-neg)
+  const history1 = [
+    O.OPP_WINNER, O.OPP_WINNER,
+    O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER
+  ];
+  for (let i = 0; i < 20; i += 1) history1.push(O.ME_WINNER);
+  history1.push(O.OPP_WINNER, O.OPP_UE, O.OPP_UE, O.OPP_UE, O.OPP_UE);
+
+  // Match 1102: 1 Opp W, 1 Opp UE -> Opponents Net Differential = 0 (net-zero)
+  const history2 = [O.OPP_WINNER, O.OPP_UE];
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1101,
+    startTs: 1700700000,
+    endTs: 1700702400,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: history1
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1102,
+    startTs: 1700710000,
+    endTs: 1700710600,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: history2
+  }));
+  store.updateMatchMetadata(1101, { partner: 'Alex' });
+  store.updateMatchMetadata(1102, { partner: 'Sam' });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  // Match Detail for 1101: Overall (-1), Set 1 (+2), Set 2 (-3)
+  await page.window.PadelCompanion.openMatchDetail(1101);
+  await page.flushMicrotasks();
+  const detailHtml1 = page.elements.get('detail-content').innerHTML;
+  const oppRows1 = [...detailHtml1.matchAll(/<tr><td>Opponents<\/td>[\s\S]*?<\/tr>/g)].map((m) => m[0]);
+  assert.equal(oppRows1.length, 3, 'should have Opponents row in Overall + Set 1 + Set 2 tables');
+  assert.match(oppRows1[0], /<td class="net-neg">-1<\/td>/, 'Overall Opponents Net Differential must be -1 with net-neg');
+  assert.match(oppRows1[1], /<td class="net-pos">\+2<\/td>/, 'Set 1 Opponents Net Differential must be +2 with net-pos');
+  assert.match(oppRows1[2], /<td class="net-neg">-3<\/td>/, 'Set 2 Opponents Net Differential must be -3 with net-neg');
+  for (const row of oppRows1) {
+    assert.doesNotMatch(row, />--</, 'Opponents Net Differential must not render -- placeholder');
+  }
+
+  // Match Detail for 1102: Neutral 0 (net-zero)
+  await page.window.PadelCompanion.openMatchDetail(1102);
+  await page.flushMicrotasks();
+  const detailHtml2 = page.elements.get('detail-content').innerHTML;
+  const oppRows2 = [...detailHtml2.matchAll(/<tr><td>Opponents<\/td>[\s\S]*?<\/tr>/g)].map((m) => m[0]);
+  assert.equal(oppRows2.length, 2, 'should have Opponents row in Overall + Set 1 tables');
+  assert.match(oppRows2[0], /<td class="net-zero">0<\/td>/, 'Neutral Opponents Net Differential must be 0 with net-zero');
+  assert.match(oppRows2[1], /<td class="net-zero">0<\/td>/);
+
+  // Aggregate Stats: All Partners avg Opponents Net Differential = (-1 + 0) / 2 = -0.5 (net-neg)
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+  const statsAllHtml = page.elements.get('stats-content').innerHTML;
+  const statsOppRowAll = statsAllHtml.match(/<tr><td>Opponents<\/td>[\s\S]*?<\/tr>/);
+  assert.ok(statsOppRowAll, 'Aggregate Stats must include Opponents row');
+  assert.match(statsOppRowAll[0], /<td class="net-neg">-0\.5<\/td>/);
+  assert.doesNotMatch(statsOppRowAll[0], />--</);
+
+  // Aggregate Stats filtered by Sam: avg Opponents Net Differential = 0.0 (net-zero)
+  page.elements.get('stats-partner-filter').change('Sam');
+  await page.flushMicrotasks();
+  const statsSamHtml = page.elements.get('stats-content').innerHTML;
+  const statsOppRowSam = statsSamHtml.match(/<tr><td>Opponents<\/td>[\s\S]*?<\/tr>/);
+  assert.ok(statsOppRowSam);
+  assert.match(statsOppRowSam[0], /<td class="net-zero">0\.0<\/td>/);
+});
+
+test('config.html displays formatted Match Duration in Match Detail header when valid and omits it when absent or zero-length', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  const cases = [
+    { matchId: 1201, startTs: 1700800000, endTs: 1700804500, expected: /Duration:\s*1h 15m/ },
+    { matchId: 1202, startTs: 1700810000, endTs: 1700813600, expected: /Duration:\s*1h(?!\s*\d)/ },
+    { matchId: 1203, startTs: 1700820000, endTs: 1700821200, expected: /Duration:\s*20m/ },
+    { matchId: 1204, startTs: 1700830000, endTs: 1700830045, expected: /Duration:\s*45s/ },
+    { matchId: 1205, startTs: 0, endTs: 1700840000, expected: null },
+    { matchId: 1206, startTs: 1700850000, endTs: 1700850000, expected: null },
+    { matchId: 1207, startTs: 1700860500, endTs: 1700860000, expected: null }
+  ];
+
+  for (const c of cases) {
+    syncHandler.handleAppMessage(makeSyncPayload({
+      matchId: c.matchId,
+      startTs: c.startTs,
+      endTs: c.endTs,
+      format: scoring.MatchFormat.BEST_OF_3,
+      deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+      status: scoring.MatchStatus.INCOMPLETE,
+      history: [O.ME_WINNER, O.PARTNER_WINNER]
+    }));
+  }
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  for (const c of cases) {
+    await page.window.PadelCompanion.openMatchDetail(c.matchId);
+    await page.flushMicrotasks();
+    const detailHtml = page.elements.get('detail-content').innerHTML;
+    if (c.expected) {
+      assert.match(detailHtml, c.expected, `match ${c.matchId} should render formatted Match Duration`);
+    } else {
+      assert.doesNotMatch(detailHtml, /Duration:/, `match ${c.matchId} should omit Match Duration cleanly`);
+    }
+  }
+});
+
+test('config.html wraps Score Progression in a collapsed-by-default <details> disclosure and exports expanded CSV columns', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  // 2-set match: Set 1 6-0 Us (24 pts), Set 2 Game 1 with Opp Winner + Opp UE (2 pts)
+  const history = [];
+  for (let i = 0; i < 24; i += 1) history.push(O.ME_WINNER);
+  history.push(O.OPP_WINNER, O.OPP_UE, O.OPP_UE);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1301,
+    startTs: 1700900000,
+    endTs: 1700901800,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1302,
+    startTs: 0,
+    endTs: 1700910000,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history: [O.OPP_WINNER, O.OPP_WINNER]
+  }));
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  await page.window.PadelCompanion.openMatchDetail(1301);
+  await page.flushMicrotasks();
+
+  const detailHtml = page.elements.get('detail-content').innerHTML;
+  const detailsMatch = detailHtml.match(/<details\b([^>]*)>([\s\S]*?)<\/details>/i);
+  assert.ok(detailsMatch, 'Score Progression must be wrapped inside a <details> disclosure');
+
+  const detailsAttrs = detailsMatch[1];
+  const detailsBody = detailsMatch[2];
+  assert.doesNotMatch(detailsAttrs, /\bopen\b/i, '<details> disclosure must be collapsed by default (no open attribute)');
+  assert.match(detailsBody, /<summary\b[^>]*>[\s\S]*Score Progression[\s\S]*<\/summary>/i, 'disclosure must have a <summary> labeled Score Progression');
+  assert.match(detailsBody, /Set 1 Progression/, 'Set 1 progression must be inside <details>');
+  assert.match(detailsBody, /Set 2 Progression/, 'Set 2 progression must be inside <details>');
+  assert.match(detailsBody, /Game 1/, 'Game headers must be inside <details>');
+  assert.match(detailsBody, /point-pill/, 'Point pills must be inside <details>');
+  assert.match(detailsBody, /#1<\/span>/, 'first point pill must be inside <details>');
+  assert.match(detailsBody, /#27<\/span>/, 'last point pill must be inside <details>');
+
+  // End-to-end CSV export includes opponents_net_differential and duration_seconds
+  await page.window.PadelCompanion.downloadCsvExport();
+  await page.flushMicrotasks();
+  assert.equal(page.downloads.length, 1);
+  const csvContent = page.downloads[0].content;
+  const lines = csvContent.trim().split('\r\n');
+  assert.match(lines[0], /,notes,opponents_net_differential,duration_seconds$/);
+  // Match 1302 is newer (endTs 1700910000): 2 Opp W, 0 Opp UE -> +2, missing start_timestamp -> blank duration
+  assert.match(lines[1], /^1302,.*,2,$/);
+  // Match 1301 is older (endTs 1700901800): 1 Opp W, 2 Opp UE -> -1, duration 1800s
+  assert.match(lines[2], /^1301,.*,-1,1800$/);
+});
+
