@@ -2,6 +2,7 @@
  * PebbleKit JS sync & Manifest v2 configPage message handler (ES2015 CommonJS).
  */
 var scoring = require('./scoring');
+var analytics = require('./analytics');
 var aggregateStats = require('./aggregate_stats');
 var backup = require('./backup');
 var settingsStoreMod = require('./settings_store');
@@ -50,7 +51,9 @@ function summarizeRecord(rec) {
 }
 
 function buildDetailForRecord(rec) {
-  return scoring.replayRecordDetailed(rec);
+  var detailed = scoring.replayRecordDetailed(rec);
+  detailed.analytics = analytics.computeMatchAnalytics(detailed, rec);
+  return detailed;
 }
 
 function createSyncHandler(options) {
