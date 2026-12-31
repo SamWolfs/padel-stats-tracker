@@ -2419,3 +2419,273 @@ test('config.html handles Advantage deuce and 1-point zero-clutch/zero-UE coachi
   assert.doesNotMatch(onePtHtml, /\bNaN\b|Infinity|undefined/);
   assert.doesNotMatch(onePtHtml, /https?:\/\//i);
 });
+
+test('config.html Aggregate Stats renders Career Clutch KPI row with Partner filter updates and -- empty states', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  function pushRep(arr, outcome, count) {
+    for (let i = 0; i < count; i += 1) arr.push(outcome);
+  }
+  function pushGp(arr, finalOutcome) {
+    arr.push(O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER, finalOutcome);
+  }
+  function pushSixSix(arr, finalGpOutcome) {
+    for (let g = 0; g < 5; g += 1) {
+      pushRep(arr, O.ME_WINNER, 4);
+      pushRep(arr, O.OPP_WINNER, 4);
+    }
+    pushRep(arr, O.ME_WINNER, 4);
+    if (finalGpOutcome !== undefined) pushGp(arr, finalGpOutcome);
+    else pushRep(arr, O.OPP_WINNER, 4);
+  }
+
+  // Match 1701: Completed SUPER_TIEBREAK (Alex) -> GP 1/1, finished STB 1W-0L, Bounce-Back 1/2
+  const hist1701 = [];
+  pushGp(hist1701, O.ME_WINNER);
+  pushRep(hist1701, O.ME_WINNER, 20);
+  hist1701.push(O.ME_UE, O.ME_WINNER, O.PARTNER_UE, O.OPP_WINNER, O.OPP_WINNER);
+  pushRep(hist1701, O.OPP_WINNER, 20);
+  pushRep(hist1701, O.ME_WINNER, 10);
+
+  // Match 1702: Incomplete BEST_OF_3 (Alex) -> GP 0/1, finished TB 0W-1L (+ 1 unfinished TB ignored), BB 0/0
+  const hist1702 = [];
+  pushSixSix(hist1702);
+  pushRep(hist1702, O.OPP_WINNER, 7);
+  pushSixSix(hist1702, O.OPP_WINNER);
+  hist1702.push(O.ME_WINNER, O.ME_WINNER, O.OPP_WINNER);
+
+  // Match 1703: Open-Ended (Sam) -> GP 1/1, finished TB 1W-0L, BB 3/3
+  const hist1703 = [];
+  for (let g = 0; g < 5; g += 1) {
+    pushRep(hist1703, O.ME_WINNER, 4);
+    pushRep(hist1703, O.OPP_WINNER, 4);
+  }
+  pushRep(hist1703, O.OPP_WINNER, 4);
+  pushGp(hist1703, O.PARTNER_WINNER);
+  pushRep(hist1703, O.ME_WINNER, 7);
+  hist1703.push(O.ME_UE, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER);
+  hist1703.push(O.ME_UE, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER);
+  hist1703.push(O.ME_UE, O.ME_WINNER, O.ME_UE);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1701, startTs: 1703000000, endTs: 1703001800,
+    format: scoring.MatchFormat.SUPER_TIEBREAK, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: hist1701
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1702, startTs: 1703010000, endTs: 1703011800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: hist1702
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1703, startTs: 1703020000, endTs: 1703021800,
+    format: scoring.MatchFormat.OPEN_ENDED, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED, history: hist1703
+  }));
+  store.updateMatchMetadata(1701, { partner: 'Alex' });
+  store.updateMatchMetadata(1702, { partner: 'Alex' });
+  store.updateMatchMetadata(1703, { partner: 'Sam' });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+
+  const allHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(allHtml, /Career Clutch/);
+  const clutchMatch = allHtml.match(/data-section="career-clutch"[\s\S]*?(?=<h2 class="section-title">|$)/);
+  assert.ok(clutchMatch, 'Career Clutch section must be rendered');
+  const clutchHtml = clutchMatch[0];
+  assert.match(clutchHtml, /data-kpi="career-golden-point"[\s\S]*?66\.7%[\s\S]*?2\s*\/\s*3/);
+  assert.match(clutchHtml, /data-kpi="career-tiebreaks"[\s\S]*?2W\s*-\s*1L/);
+  assert.match(clutchHtml, /data-kpi="career-bounce-back"[\s\S]*?80\.0%[\s\S]*?4\s*\/\s*5/);
+  assert.doesNotMatch(clutchHtml, /\bNaN\b|undefined/);
+
+  // Filter to Partner "Alex" -> updates Career Clutch
+  page.elements.get('stats-partner-filter').change('Alex');
+  await page.flushMicrotasks();
+  const alexClutch = page.elements.get('stats-content').innerHTML.match(
+    /data-section="career-clutch"[\s\S]*?(?=<h2 class="section-title">|$)/
+  )[0];
+  assert.match(alexClutch, /data-kpi="career-golden-point"[\s\S]*?50\.0%[\s\S]*?1\s*\/\s*2/);
+  assert.match(alexClutch, /data-kpi="career-tiebreaks"[\s\S]*?1W\s*-\s*1L/);
+  assert.match(alexClutch, /data-kpi="career-bounce-back"[\s\S]*?50\.0%[\s\S]*?1\s*\/\s*2/);
+
+  // Filter to Partner "Sam" -> updates Career Clutch
+  page.elements.get('stats-partner-filter').change('Sam');
+  await page.flushMicrotasks();
+  const samClutch = page.elements.get('stats-content').innerHTML.match(
+    /data-section="career-clutch"[\s\S]*?(?=<h2 class="section-title">|$)/
+  )[0];
+  assert.match(samClutch, /data-kpi="career-golden-point"[\s\S]*?100\.0%[\s\S]*?1\s*\/\s*1/);
+  assert.match(samClutch, /data-kpi="career-tiebreaks"[\s\S]*?1W\s*-\s*0L/);
+  assert.match(samClutch, /data-kpi="career-bounce-back"[\s\S]*?100\.0%[\s\S]*?3\s*\/\s*3/);
+
+  // Zero-denominator Career Clutch -> clean -- empty states on all 3 KPIs
+  const zeroStorage = createMockStorage();
+  const zeroStore = matchStoreMod.createMatchStore(zeroStorage);
+  const zeroHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store: zeroStore });
+  zeroHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1710, startTs: 1703030000, endTs: 1703030300,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: [O.ME_WINNER, O.PARTNER_WINNER]
+  }));
+  const zeroPage = mountConfigPage(zeroHandler, { onPushToConfig: null });
+  await zeroPage.flushMicrotasks();
+  zeroPage.elements.get('tab-stats').click();
+  await zeroPage.flushMicrotasks();
+
+  const zeroClutch = zeroPage.elements.get('stats-content').innerHTML.match(
+    /data-section="career-clutch"[\s\S]*?(?=<h2 class="section-title">|$)/
+  )[0];
+  assert.match(zeroClutch, /data-kpi="career-golden-point"[\s\S]*?<div class="kpi-value[^"]*">--<\/div>/);
+  assert.match(zeroClutch, /data-kpi="career-tiebreaks"[\s\S]*?<div class="kpi-value[^"]*">--<\/div>/);
+  assert.match(zeroClutch, /data-kpi="career-bounce-back"[\s\S]*?<div class="kpi-value[^"]*">--<\/div>/);
+  assert.doesNotMatch(zeroClutch, /\bNaN\b|undefined/);
+});
+
+test('config.html Aggregate Stats renders Partner Chemistry table on All Partners and omits it cleanly when filtered or when no named Partners exist', async () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebbleHarness = { onPushToConfig: null };
+  const mockPebble = { sendAppMessage() {}, sendConfigMessage() {} };
+  const syncHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store });
+
+  const O = scoring.PointOutcome;
+  function pushRep(arr, outcome, count) {
+    for (let i = 0; i < count; i += 1) arr.push(outcome);
+  }
+  function pushGp(arr, finalOutcome) {
+    arr.push(O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER, finalOutcome);
+  }
+
+  // Sam: 2 matches (1 Completed WIN with 1 GP won, 1 Incomplete -> 1W-0L 100.0%)
+  // Match 1801 (Completed WIN): 1 GP won by Partner + 44 Me W -> Me Net +47, Team Net +48, Me dec 47 / Partner dec 1
+  const hist1801 = [];
+  pushGp(hist1801, O.PARTNER_WINNER);
+  pushRep(hist1801, O.ME_WINNER, 44);
+  // Match 1802 (Incomplete): 3 Me W, 1 Partner UE -> Me Net +3, Team Net +2, Me dec 3 / Partner dec 1
+  // Sam averages: Team Net (48+2)/2 = +25.0, Me Net (47+3)/2 = +25.0, GP 100.0%, Workload: 50/52=96.2% / 3.8%
+  const hist1802 = [O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.PARTNER_UE];
+
+  // Alex: 1 match (Completed LOSS -> 0W-1L 0.0%, 1 GP lost, Me Net 0.0, Team Net -48.0, Workload 0.0% / 100.0%)
+  const hist1803 = [];
+  arrPushAlex(hist1803);
+  function arrPushAlex(arr) {
+    // 1 GP lost by Partner UE (using Partner W x3, Opp W x3, Partner UE -> wait: Me Net 0, Team Net +3-1-44 = -42)
+    arr.push(O.PARTNER_WINNER, O.PARTNER_WINNER, O.PARTNER_WINNER, O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER, O.PARTNER_UE);
+    pushRep(arr, O.PARTNER_UE, 44);
+  }
+
+  // Maya: 1 match (Incomplete only -> W-L --, Win % --, GP --, Workload -- because only OPP outcomes)
+  const hist1804 = [O.OPP_UE, O.OPP_WINNER];
+
+  // Untagged: 1 match (Completed WIN -> excluded from Partner Chemistry rows)
+  const hist1805 = [];
+  pushRep(hist1805, O.ME_WINNER, 48);
+
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1801, startTs: 1704000000, endTs: 1704001800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: hist1801
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1802, startTs: 1704010000, endTs: 1704011800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: hist1802
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1803, startTs: 1704020000, endTs: 1704021800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: hist1803
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1804, startTs: 1704030000, endTs: 1704031800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE, history: hist1804
+  }));
+  syncHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1805, startTs: 1704040000, endTs: 1704041800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: hist1805
+  }));
+  store.updateMatchMetadata(1801, { partner: 'Sam' });
+  store.updateMatchMetadata(1802, { partner: 'Sam' });
+  store.updateMatchMetadata(1803, { partner: 'Alex' });
+  store.updateMatchMetadata(1804, { partner: 'Maya' });
+
+  const page = mountConfigPage(syncHandler, pebbleHarness);
+  await page.flushMicrotasks();
+
+  page.elements.get('tab-stats').click();
+  await page.flushMicrotasks();
+
+  const allHtml = page.elements.get('stats-content').innerHTML;
+  assert.match(allHtml, /Partner Chemistry/);
+  const chemMatch = allHtml.match(/data-section="partner-chemistry"[\s\S]*$/);
+  assert.ok(chemMatch, 'Partner Chemistry section must be rendered on All Partners');
+  const chemHtml = chemMatch[0];
+
+  // Row order: Sam (2 matches), Alex (1 match), Maya (1 match) — alphabetically Alex before Maya
+  const rowPartners = [...chemHtml.matchAll(/data-partner-row="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(rowPartners, ['Sam', 'Alex', 'Maya']);
+
+  const samRow = chemHtml.match(/<tr[^>]*data-partner-row="Sam"[^>]*>[\s\S]*?<\/tr>/)[0];
+  assert.match(samRow, /<td>Sam<\/td>/);
+  assert.match(samRow, /<td>2<\/td>/);
+  assert.match(samRow, /1W\s*-\s*0L/);
+  assert.match(samRow, /100\.0%/);
+  assert.match(samRow, /\+25\.0/);
+  assert.match(samRow, /96\.2%\s*\/\s*3\.8%/);
+
+  const alexRow = chemHtml.match(/<tr[^>]*data-partner-row="Alex"[^>]*>[\s\S]*?<\/tr>/)[0];
+  assert.match(alexRow, /0W\s*-\s*1L/);
+  assert.match(alexRow, /0\.0%/);
+  assert.match(alexRow, /-42\.0/);
+  assert.match(alexRow, /0\.0%\s*\/\s*100\.0%/);
+
+  const mayaRow = chemHtml.match(/<tr[^>]*data-partner-row="Maya"[^>]*>[\s\S]*?<\/tr>/)[0];
+  assert.match(mayaRow, /<td>1<\/td>/);
+  // 0 Completed, 0 GP, 0 Our Team decisive -> clean -- placeholders
+  const mayaDashes = mayaRow.match(/>--</g) || [];
+  assert.ok(mayaDashes.length >= 4, 'Maya row must show -- for W-L, Win %, Golden Point %, and workload share');
+  assert.doesNotMatch(chemHtml, /\bNaN\b|undefined|https?:\/\//i);
+
+  // Filter to single Partner ("Sam") -> Partner Chemistry omitted while Career Clutch updates to Sam
+  page.elements.get('stats-partner-filter').change('Sam');
+  await page.flushMicrotasks();
+  const samFilteredHtml = page.elements.get('stats-content').innerHTML;
+  assert.doesNotMatch(samFilteredHtml, /data-section="partner-chemistry"/);
+  assert.doesNotMatch(samFilteredHtml, /Partner Chemistry/);
+  assert.match(samFilteredHtml, /data-kpi="career-golden-point"[\s\S]*?100\.0%[\s\S]*?1\s*\/\s*1/);
+
+  // Return to All Partners -> Partner Chemistry reappears
+  page.elements.get('stats-partner-filter').change('');
+  await page.flushMicrotasks();
+  assert.match(page.elements.get('stats-content').innerHTML, /data-section="partner-chemistry"/);
+
+  // Untagged-only archive -> Partner Chemistry omitted cleanly while Career Clutch still renders
+  const untaggedStorage = createMockStorage();
+  const untaggedStore = matchStoreMod.createMatchStore(untaggedStorage);
+  const untaggedHandler = syncHandlerMod.createSyncHandler({ pebble: mockPebble, store: untaggedStore });
+  untaggedHandler.handleAppMessage(makeSyncPayload({
+    matchId: 1810, startTs: 1704050000, endTs: 1704051800,
+    format: scoring.MatchFormat.BEST_OF_3, deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.COMPLETED, history: hist1805
+  }));
+  const untaggedPage = mountConfigPage(untaggedHandler, { onPushToConfig: null });
+  await untaggedPage.flushMicrotasks();
+  untaggedPage.elements.get('tab-stats').click();
+  await untaggedPage.flushMicrotasks();
+
+  const untaggedHtml = untaggedPage.elements.get('stats-content').innerHTML;
+  assert.match(untaggedHtml, /data-section="career-clutch"/);
+  assert.doesNotMatch(untaggedHtml, /data-section="partner-chemistry"/);
+  assert.doesNotMatch(untaggedHtml, /Partner Chemistry/);
+});

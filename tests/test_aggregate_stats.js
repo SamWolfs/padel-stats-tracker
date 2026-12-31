@@ -50,6 +50,12 @@ test('computeAggregateStats handles empty match list cleanly', () => {
   assert.equal(res.selected_partner, '');
   assert.deepEqual(res.efficiency_profile, []);
   assert.deepEqual(res.form_trend, []);
+  assert.deepEqual(res.career_clutch, {
+    golden_point: { won: 0, lost: 0, total: 0, win_pct: null },
+    tiebreaks: { played: 0, finished: 0, won: 0, lost: 0, win_pct: null },
+    bounce_back: { won: 0, eligible: 0, pct: null }
+  });
+  assert.deepEqual(res.partner_chemistry, []);
 });
 
 test('computeAggregateStats excludes Incomplete and Open-Ended from W/L while including all in averages and Partner filters', () => {
@@ -350,4 +356,276 @@ test('computeAggregateStats builds Efficiency Profile Quadrant and oldest-to-new
   assert.equal(samOnly.efficiency_profile.length, 1);
   assert.equal(samOnly.form_trend.length, 1);
   assert.equal(samOnly.form_trend[0].net_diff, 1);
+});
+
+function pushRepeated(arr, outcome, count) {
+  for (let i = 0; i < count; i += 1) arr.push(outcome);
+}
+
+function pushGoldenPointGame(arr, finalOutcome) {
+  const O = scoring.PointOutcome;
+  arr.push(O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER, finalOutcome);
+}
+
+function pushAlternatingGamesToSixSix(arr, finalGameGoldenPointOutcome) {
+  const O = scoring.PointOutcome;
+  for (let g = 0; g < 5; g += 1) {
+    pushRepeated(arr, O.ME_WINNER, 4);
+    pushRepeated(arr, O.OPP_WINNER, 4);
+  }
+  pushRepeated(arr, O.ME_WINNER, 4); // 6-5
+  if (finalGameGoldenPointOutcome !== undefined) {
+    pushGoldenPointGame(arr, finalGameGoldenPointOutcome);
+  } else {
+    pushRepeated(arr, O.OPP_WINNER, 4); // 6-6
+  }
+}
+
+test('computeAggregateStats computes Career Clutch (Golden Point %, finished Tiebreak/Super-Tiebreak W-L across all Match Statuses, pooled Bounce-Back Rate) and respects Partner filter', () => {
+  const O = scoring.PointOutcome;
+
+  // Match 301: Completed SUPER_TIEBREAK (Alex)
+  // Set 1 (6-0): 1 Golden Point won + 5 love games
+  // Set 2 (0-6): Game 1 has 2 eligible Team UEs (1 bounced back, 1 did not) + 5 love games lost
+  // Set 3 (Super-Tiebreak 10-0): finished STB WON
+  const hist301 = [];
+  pushGoldenPointGame(hist301, O.ME_WINNER);
+  pushRepeated(hist301, O.ME_WINNER, 20);
+  hist301.push(O.ME_UE, O.ME_WINNER, O.PARTNER_UE, O.OPP_WINNER, O.OPP_WINNER);
+  pushRepeated(hist301, O.OPP_WINNER, 20);
+  pushRepeated(hist301, O.ME_WINNER, 10);
+
+  // Match 302: Incomplete BEST_OF_3 (Alex)
+  // Set 1 (6-7): finished Tiebreak LOST (0-7)
+  // Set 2 (6-6, TB 3-2 unfinished): Game 12 is Golden Point LOST, unfinished TB must be ignored for W-L
+  const hist302 = [];
+  pushAlternatingGamesToSixSix(hist302);
+  pushRepeated(hist302, O.OPP_WINNER, 7);
+  pushAlternatingGamesToSixSix(hist302, O.OPP_WINNER);
+  hist302.push(O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.OPP_WINNER, O.OPP_WINNER);
+
+  // Match 303: Open-Ended (Sam)
+  // Set 1 (7-6): 1 Golden Point won (6-5 -> wait: to reach 6-6 with GP won, play 5-6 then GP won = 6-6) + finished Tiebreak WON (7-0)
+  // Set 2: 3 eligible Team UEs all bounced back + 1 trailing UE at end of set (not eligible) -> 3/3 (100%)
+  const hist303 = [];
+  for (let g = 0; g < 5; g += 1) {
+    pushRepeated(hist303, O.ME_WINNER, 4);
+    pushRepeated(hist303, O.OPP_WINNER, 4);
+  }
+  pushRepeated(hist303, O.OPP_WINNER, 4); // 5-6
+  pushGoldenPointGame(hist303, O.PARTNER_WINNER); // 6-6 via GP won
+  pushRepeated(hist303, O.ME_WINNER, 7); // finished TB WON
+  // Set 2: 3 eligible Team UEs all bounced back (no Golden Point) + 1 trailing UE at end of set (not eligible) -> 3/3 (100%)
+  hist303.push(O.ME_UE, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER);
+  hist303.push(O.ME_UE, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.ME_WINNER);
+  hist303.push(O.ME_UE, O.ME_WINNER, O.ME_UE);
+
+  // Match 304: Incomplete ADVANTAGE (Sam) -> deuce must NOT count toward Golden Point
+  const hist304 = [
+    O.ME_WINNER, O.ME_WINNER, O.ME_WINNER,
+    O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER,
+    O.ME_WINNER, O.ME_WINNER
+  ];
+
+  const records = [
+    makeRecord({
+      matchId: 301,
+      format: scoring.MatchFormat.SUPER_TIEBREAK,
+      deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+      status: scoring.MatchStatus.COMPLETED,
+      history: hist301,
+      partner: 'Alex'
+    }),
+    makeRecord({
+      matchId: 302,
+      format: scoring.MatchFormat.BEST_OF_3,
+      deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+      status: scoring.MatchStatus.INCOMPLETE,
+      history: hist302,
+      partner: 'Alex'
+    }),
+    makeRecord({
+      matchId: 303,
+      format: scoring.MatchFormat.OPEN_ENDED,
+      deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+      status: scoring.MatchStatus.OPEN_ENDED,
+      history: hist303,
+      partner: 'Sam'
+    }),
+    makeRecord({
+      matchId: 304,
+      format: scoring.MatchFormat.BEST_OF_3,
+      deuceRule: scoring.DeuceRule.ADVANTAGE,
+      status: scoring.MatchStatus.INCOMPLETE,
+      history: hist304,
+      partner: 'Sam'
+    })
+  ];
+
+  // All Partners:
+  // GP: 2 won / 3 total = 66.7%
+  // Tiebreaks: 3 finished (2W-1L = 66.7%), 4 played (unfinished Set 2 TB in Match 302 ignored)
+  // Bounce-Back (pooled!): (1 + 3) / (2 + 3) = 4 / 5 = 80.0% (NOT unweighted avg 75.0%)
+  const all = aggregateStats.computeAggregateStats(records);
+  assert.deepEqual(all.career_clutch, {
+    golden_point: { won: 2, lost: 1, total: 3, win_pct: 66.7 },
+    tiebreaks: { played: 4, finished: 3, won: 2, lost: 1, win_pct: 66.7 },
+    bounce_back: { won: 4, eligible: 5, pct: 80 }
+  });
+
+  // Partner filter: Alex (Matches 301 + 302)
+  const alex = aggregateStats.computeAggregateStats(records, { partner: 'Alex' });
+  assert.deepEqual(alex.career_clutch, {
+    golden_point: { won: 1, lost: 1, total: 2, win_pct: 50 },
+    tiebreaks: { played: 3, finished: 2, won: 1, lost: 1, win_pct: 50 },
+    bounce_back: { won: 1, eligible: 2, pct: 50 }
+  });
+
+  // Partner filter: Sam (Matches 303 + 304)
+  const sam = aggregateStats.computeAggregateStats(records, { partner: 'Sam' });
+  assert.deepEqual(sam.career_clutch, {
+    golden_point: { won: 1, lost: 0, total: 1, win_pct: 100 },
+    tiebreaks: { played: 1, finished: 1, won: 1, lost: 0, win_pct: 100 },
+    bounce_back: { won: 3, eligible: 3, pct: 100 }
+  });
+
+  // Zero-denominator match (unfinished TB only, 0 GP, 0 eligible bounce-back) -> null rates
+  const unfinishedTbOnly = [];
+  pushAlternatingGamesToSixSix(unfinishedTbOnly);
+  unfinishedTbOnly.push(O.ME_WINNER, O.OPP_WINNER);
+  const zeroDenom = aggregateStats.computeAggregateStats([
+    makeRecord({
+      matchId: 305,
+      status: scoring.MatchStatus.INCOMPLETE,
+      history: unfinishedTbOnly,
+      partner: 'Alex'
+    })
+  ]);
+  assert.deepEqual(zeroDenom.career_clutch, {
+    golden_point: { won: 0, lost: 0, total: 0, win_pct: null },
+    tiebreaks: { played: 1, finished: 0, won: 0, lost: 0, win_pct: null },
+    bounce_back: { won: 0, eligible: 0, pct: null }
+  });
+});
+
+test('computeAggregateStats builds Partner Chemistry sorted by matches desc then alphabetically, using Completed-only W-L and all matches for averages/GP/workload, and omits when filtered or untagged', () => {
+  const O = scoring.PointOutcome;
+
+  // Sam: 3 matches (1 Completed W, 1 Completed L, 1 Incomplete)
+  const hist401 = [];
+  pushGoldenPointGame(hist401, O.PARTNER_WINNER);
+  pushRepeated(hist401, O.ME_WINNER, 44);
+
+  const hist402 = [];
+  pushGoldenPointGame(hist402, O.PARTNER_UE);
+  pushRepeated(hist402, O.PARTNER_UE, 44);
+
+  const hist403 = [O.ME_WINNER, O.ME_WINNER, O.PARTNER_WINNER, O.PARTNER_UE];
+
+  // Alex: 2 matches (1 Completed W, 1 Open-Ended)
+  const hist404 = [];
+  pushRepeated(hist404, O.ME_WINNER, 48);
+
+  const hist405 = [];
+  pushGoldenPointGame(hist405, O.ME_WINNER);
+  pushRepeated(hist405, O.PARTNER_WINNER, 8);
+
+  // Maya: 2 matches (0 Completed: 1 Incomplete, 1 Open-Ended)
+  const hist406 = [O.PARTNER_WINNER, O.PARTNER_WINNER, O.ME_UE];
+  const hist407 = [O.PARTNER_WINNER, O.ME_WINNER];
+
+  // Zoe: 1 match (0 Our Team decisive points)
+  const hist408 = [O.OPP_UE, O.OPP_WINNER];
+
+  // Untagged: 1 Completed W (must not appear in Partner Chemistry)
+  const hist409 = [];
+  pushRepeated(hist409, O.ME_WINNER, 48);
+
+  const records = [
+    makeRecord({ matchId: 401, status: scoring.MatchStatus.COMPLETED, history: hist401, partner: 'Sam' }),
+    makeRecord({ matchId: 402, status: scoring.MatchStatus.COMPLETED, history: hist402, partner: 'Sam' }),
+    makeRecord({ matchId: 403, status: scoring.MatchStatus.INCOMPLETE, history: hist403, partner: 'Sam' }),
+    makeRecord({ matchId: 404, status: scoring.MatchStatus.COMPLETED, history: hist404, partner: 'Alex' }),
+    makeRecord({ matchId: 405, format: scoring.MatchFormat.OPEN_ENDED, status: scoring.MatchStatus.OPEN_ENDED, history: hist405, partner: 'Alex' }),
+    makeRecord({ matchId: 406, status: scoring.MatchStatus.INCOMPLETE, history: hist406, partner: 'Maya' }),
+    makeRecord({ matchId: 407, format: scoring.MatchFormat.OPEN_ENDED, status: scoring.MatchStatus.OPEN_ENDED, history: hist407, partner: 'Maya' }),
+    makeRecord({ matchId: 408, status: scoring.MatchStatus.INCOMPLETE, history: hist408, partner: 'Zoe' }),
+    makeRecord({ matchId: 409, status: scoring.MatchStatus.COMPLETED, history: hist409, partner: '' })
+  ];
+
+  // All Partners: sorted by matches desc (Sam=3, Alex=2, Maya=2, Zoe=1), then alphabetically (Alex before Maya)
+  const all = aggregateStats.computeAggregateStats(records);
+  assert.deepEqual(all.partner_chemistry.map((r) => r.partner), ['Sam', 'Alex', 'Maya', 'Zoe']);
+
+  const [samRow, alexRow, mayaRow, zoeRow] = all.partner_chemistry;
+  assert.equal(samRow.matches, 3);
+  assert.equal(samRow.completed_matches, 2);
+  assert.equal(samRow.wins, 1);
+  assert.equal(samRow.losses, 1);
+  assertApprox(samRow.win_rate, 0.5);
+  assert.equal(samRow.win_rate_pct, 50);
+  assertApprox(samRow.avg_team_net_diff, 8 / 3);
+  assertApprox(samRow.avg_me_net_diff, 52 / 3);
+  assert.deepEqual(samRow.golden_point, { won: 1, lost: 1, total: 2, win_pct: 50 });
+  assert.deepEqual(samRow.workload, {
+    me_decisive: 52,
+    partner_decisive: 48,
+    team_decisive: 100,
+    me_share_pct: 52,
+    partner_share_pct: 48
+  });
+
+  assert.equal(alexRow.matches, 2);
+  assert.equal(alexRow.completed_matches, 1);
+  assert.equal(alexRow.wins, 1);
+  assert.equal(alexRow.losses, 0);
+  assert.equal(alexRow.win_rate, 1);
+  assert.equal(alexRow.win_rate_pct, 100);
+  assertApprox(alexRow.avg_team_net_diff, 30);
+  assertApprox(alexRow.avg_me_net_diff, 26);
+  assert.deepEqual(alexRow.golden_point, { won: 1, lost: 0, total: 1, win_pct: 100 });
+  assert.deepEqual(alexRow.workload, {
+    me_decisive: 52,
+    partner_decisive: 8,
+    team_decisive: 60,
+    me_share_pct: 86.7,
+    partner_share_pct: 13.3
+  });
+
+  assert.equal(mayaRow.matches, 2);
+  assert.equal(mayaRow.completed_matches, 0);
+  assert.equal(mayaRow.wins, 0);
+  assert.equal(mayaRow.losses, 0);
+  assert.equal(mayaRow.win_rate, null);
+  assert.equal(mayaRow.win_rate_pct, null);
+  assertApprox(mayaRow.avg_team_net_diff, 1.5);
+  assertApprox(mayaRow.avg_me_net_diff, 0);
+  assert.deepEqual(mayaRow.golden_point, { won: 0, lost: 0, total: 0, win_pct: null });
+  assert.deepEqual(mayaRow.workload, {
+    me_decisive: 2,
+    partner_decisive: 3,
+    team_decisive: 5,
+    me_share_pct: 40,
+    partner_share_pct: 60
+  });
+
+  assert.equal(zoeRow.matches, 1);
+  assert.equal(zoeRow.completed_matches, 0);
+  assert.equal(zoeRow.win_rate_pct, null);
+  assert.deepEqual(zoeRow.golden_point, { won: 0, lost: 0, total: 0, win_pct: null });
+  assert.deepEqual(zoeRow.workload, {
+    me_decisive: 0,
+    partner_decisive: 0,
+    team_decisive: 0,
+    me_share_pct: null,
+    partner_share_pct: null
+  });
+
+  // Single-Partner filter omits partner_chemistry cleanly
+  const samFiltered = aggregateStats.computeAggregateStats(records, { partner: 'Sam' });
+  assert.deepEqual(samFiltered.partner_chemistry, []);
+
+  // Untagged-only matches produce empty partner_chemistry
+  const untaggedOnly = aggregateStats.computeAggregateStats([records[records.length - 1]]);
+  assert.deepEqual(untaggedOnly.partner_chemistry, []);
 });

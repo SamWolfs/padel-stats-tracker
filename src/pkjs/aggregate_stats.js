@@ -9,6 +9,7 @@
  * - Filterable by Partner name (empty string = All Partners).
  */
 var scoring = require('./scoring');
+var analytics = require('./analytics');
 
 function collectPartners(records) {
   var seen = {};
@@ -45,11 +46,34 @@ function compareMatchesOldestFirst(a, b) {
   return (a.match_id || 0) - (b.match_id || 0);
 }
 
+function round1(val) {
+  var rounded = Math.round(val * 10) / 10;
+  return rounded === 0 ? 0 : rounded;
+}
+
 function roundPct(numerator, denominator) {
   if (denominator <= 0) {
     return 0;
   }
   return Math.round((numerator / denominator) * 1000) / 10;
+}
+
+function roundPctOrNull(numerator, denominator) {
+  if (denominator <= 0) {
+    return null;
+  }
+  return Math.round((numerator / denominator) * 1000) / 10;
+}
+
+function comparePartnerChemistryRows(a, b) {
+  if (b.matches !== a.matches) {
+    return b.matches - a.matches;
+  }
+  var la = a.partner.toLowerCase();
+  var lb = b.partner.toLowerCase();
+  if (la < lb) return -1;
+  if (la > lb) return 1;
+  return a.partner < b.partner ? -1 : (a.partner > b.partner ? 1 : 0);
 }
 
 function computeAggregateStats(records, options) {
@@ -91,12 +115,37 @@ function computeAggregateStats(records, options) {
   var efficiencyProfile = [];
   var formTrend = [];
 
+  var gpWon = 0;
+  var gpLost = 0;
+  var gpTotal = 0;
+  var tbPlayed = 0;
+  var tbFinished = 0;
+  var tbWon = 0;
+  var tbLost = 0;
+  var bbWon = 0;
+  var bbEligible = 0;
+  var partnerBuckets = {};
+  var partnerKeys = [];
+
   var O = scoring.PointOutcome;
   for (i = 0; i < filtered.length; i += 1) {
     var rec = filtered[i];
     var recPartner = typeof rec.partner === 'string' ? rec.partner.trim() : '';
-    var state = scoring.replayRecord(rec);
+    var detailed = scoring.replayRecordDetailed(rec);
+    var state = detailed.state;
+    var profile = analytics.computeMatchProfile(detailed);
+    var clutch = analytics.computeClutchPerformance(detailed, rec);
     totalMatches += 1;
+
+    gpWon += clutch.golden_point.won;
+    gpLost += clutch.golden_point.lost;
+    gpTotal += clutch.golden_point.total;
+    tbPlayed += clutch.tiebreaks.combined.played;
+    tbFinished += clutch.tiebreaks.combined.finished;
+    tbWon += clutch.tiebreaks.combined.won;
+    tbLost += clutch.tiebreaks.combined.lost;
+    bbWon += profile.mental_reset.team.bounce_back_won;
+    bbEligible += profile.mental_reset.team.eligible_points;
 
     var resultLabel = null;
     var ourTeamWon = null;
@@ -161,7 +210,78 @@ function computeAggregateStats(records, options) {
       winner_pct: mWinnerPct,
       unforced_error_pct: mUnforcedErrorPct
     });
+
+    if (!selectedPartner && recPartner) {
+      if (!Object.prototype.hasOwnProperty.call(partnerBuckets, recPartner)) {
+        partnerBuckets[recPartner] = {
+          partner: recPartner,
+          matches: 0,
+          completedMatches: 0,
+          wins: 0,
+          losses: 0,
+          teamNetSum: 0,
+          meNetSum: 0,
+          gpWon: 0,
+          gpLost: 0,
+          gpTotal: 0,
+          meDecisive: 0,
+          partnerDecisive: 0,
+          teamDecisive: 0
+        };
+        partnerKeys.push(recPartner);
+      }
+      var bucket = partnerBuckets[recPartner];
+      bucket.matches += 1;
+      if (rec.status === scoring.MatchStatus.COMPLETED) {
+        bucket.completedMatches += 1;
+        if (state.our_team_won) {
+          bucket.wins += 1;
+        } else {
+          bucket.losses += 1;
+        }
+      }
+      bucket.teamNetSum += mTeamNet;
+      bucket.meNetSum += (mMeW - mMeUe);
+      bucket.gpWon += clutch.golden_point.won;
+      bucket.gpLost += clutch.golden_point.lost;
+      bucket.gpTotal += clutch.golden_point.total;
+      bucket.meDecisive += profile.workload.me_decisive;
+      bucket.partnerDecisive += profile.workload.partner_decisive;
+      bucket.teamDecisive += profile.workload.team_decisive;
+    }
   }
+
+  var partnerChemistry = [];
+  for (i = 0; i < partnerKeys.length; i += 1) {
+    var b = partnerBuckets[partnerKeys[i]];
+    var bMeShare = b.teamDecisive > 0 ? roundPctOrNull(b.meDecisive, b.teamDecisive) : null;
+    var bPartnerShare = b.teamDecisive > 0 ? round1(100 - bMeShare) : null;
+    partnerChemistry.push({
+      partner: b.partner,
+      matches: b.matches,
+      completed_matches: b.completedMatches,
+      wins: b.wins,
+      losses: b.losses,
+      win_rate: b.completedMatches > 0 ? (b.wins / b.completedMatches) : null,
+      win_rate_pct: roundPctOrNull(b.wins, b.completedMatches),
+      avg_team_net_diff: b.teamNetSum / b.matches,
+      avg_me_net_diff: b.meNetSum / b.matches,
+      golden_point: {
+        won: b.gpWon,
+        lost: b.gpLost,
+        total: b.gpTotal,
+        win_pct: roundPctOrNull(b.gpWon, b.gpTotal)
+      },
+      workload: {
+        me_decisive: b.meDecisive,
+        partner_decisive: b.partnerDecisive,
+        team_decisive: b.teamDecisive,
+        me_share_pct: bMeShare,
+        partner_share_pct: bPartnerShare
+      }
+    });
+  }
+  partnerChemistry.sort(comparePartnerChemistryRows);
 
   var teamWinners = meWinners + partnerWinners;
   var teamUe = meUe + partnerUe;
@@ -216,7 +336,28 @@ function computeAggregateStats(records, options) {
       points_per_match: totalMatches > 0 ? (totalPoints / div) : 0
     },
     efficiency_profile: efficiencyProfile,
-    form_trend: formTrend
+    form_trend: formTrend,
+    career_clutch: {
+      golden_point: {
+        won: gpWon,
+        lost: gpLost,
+        total: gpTotal,
+        win_pct: roundPctOrNull(gpWon, gpTotal)
+      },
+      tiebreaks: {
+        played: tbPlayed,
+        finished: tbFinished,
+        won: tbWon,
+        lost: tbLost,
+        win_pct: roundPctOrNull(tbWon, tbFinished)
+      },
+      bounce_back: {
+        won: bbWon,
+        eligible: bbEligible,
+        pct: roundPctOrNull(bbWon, bbEligible)
+      }
+    },
+    partner_chemistry: partnerChemistry
   };
 }
 
