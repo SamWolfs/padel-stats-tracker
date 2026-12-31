@@ -71,8 +71,38 @@ Forced error, clean winner
 side. _Avoid_: UE, mistake, fault
 
 **Net Differential**: The difference between **Winners** and **Unforced Errors**
-(`Winners - Unforced Errors`) for **Me**, **Partner**, or **Our Team** across a
-**Set**, **Match**, or multiple matches. _Avoid_: Plus/minus, ratio, score delta
+(`Winners - Unforced Errors`) for **Me**, **Partner**, **Our Team**, or
+**Opponents** across a **Set**, **Match**, or multiple matches. _Avoid_:
+Plus/minus, ratio, score delta
+
+## Analytics
+
+**Match Timeline**: A point-by-point visual progression of a **Match**,
+viewable as **Net Differential**, **Momentum**, or **Win Probability** /
+**Clutch Impact**. _Avoid_: Performance graph, performance timeline
+
+**Momentum**: Short-term directional form across recent **Points** in a
+**Match**, contrasting **Our Team** and **Opponents**. _Avoid_: Streak chart,
+form wave
+
+**Win Probability**: The score-based likelihood that **Our Team** wins the
+current **Match** (or current **Set** in **Open-Ended** format) assuming equal
+point-win odds from the current scoreline. _Avoid_: Win chance, odds
+
+**Point Importance**: The magnitude of the shift in **Win Probability** between
+winning and losing the next **Point** from the current scoreline. _Avoid_:
+Leverage, weight
+
+**Clutch Point**: A **Point** played at **Golden Point**, **Advantage** deuce,
+game point, set point, match point, or during a **Tiebreak** or
+**Super-Tiebreak**. _Avoid_: Big point, pressure point
+
+**Clutch Impact**: The cumulative **Win Probability** swing attributed to
+**Me**, **Partner**, **Our Team**, or **Opponents** from the **Point Outcomes**
+they end. _Avoid_: WPA, performance index, player score
+
+**Bounce-Back Rate**: The share of **Points** won immediately following an
+**Unforced Error** within the same **Set**. _Avoid_: Recovery rate, tilt rate
 
 ## Archive & Controls
 

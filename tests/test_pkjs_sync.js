@@ -210,10 +210,12 @@ test('configmessage serves chronological Match History and detailed Match Detail
   // Chronological newest-first
   assert.equal(historyReply.matches[0].match_id, 200);
   assert.equal(historyReply.matches[0].status, scoring.MatchStatus.OPEN_ENDED);
+  assert.equal(historyReply.matches[0].net_diff.opponents, -1);
   assert.deepEqual(historyReply.matches[0].sets, [{ my_games: 1, opp_games: 0, is_tiebreak: false, is_super_tiebreak: false }]);
   assert.equal(historyReply.matches[1].match_id, 100);
   assert.equal(historyReply.matches[1].status, scoring.MatchStatus.COMPLETED);
   assert.equal(historyReply.matches[1].our_team_won, true);
+  assert.equal(historyReply.matches[1].net_diff.opponents, 0);
   assert.deepEqual(historyReply.matches[1].sets, [
     { my_games: 6, opp_games: 0, is_tiebreak: false, is_super_tiebreak: false },
     { my_games: 6, opp_games: 0, is_tiebreak: false, is_super_tiebreak: false }
@@ -227,6 +229,8 @@ test('configmessage serves chronological Match History and detailed Match Detail
   assert.equal(detailReply.detail.sets[0].my_games, 6);
   assert.equal(detailReply.detail.sets[0].stats[O.ME_WINNER], 12);
   assert.equal(detailReply.detail.net_diff.team, 48);
+  assert.equal(detailReply.detail.net_diff.opponents, 0);
+  assert.equal(detailReply.detail.sets[0].net_diff.opponents, 0);
   assert.equal(detailReply.detail.sets[0].games.length, 6);
 
   let missingReply = null;
@@ -681,7 +685,137 @@ test('export_csv returns RFC 4180 summary table with filename and edited metadat
   assert.equal(csvReply.match_count, 1);
   assert.match(csvReply.filename, /^padel-stats-matches-\d{4}-\d{2}-\d{2}\.csv$/);
   assert.match(csvReply.mime_type, /^text\/csv/);
-  assert.match(csvReply.content, /^match_id,date,format,/);
+  assert.match(csvReply.content, /^match_id,date,format,.*notes,opponents_net_differential,duration_seconds\r\n/);
   assert.ok(csvReply.content.includes('"Marco, Luis"'));
-  assert.ok(csvReply.content.includes('"Said ""great lob""\nNext set tighter"'));
+  assert.ok(csvReply.content.includes('"Said ""great lob""\nNext set tighter",0,1800\r\n'));
 });
+
+test('get_match_detail includes deterministic analytics timeline for Net Differential, Momentum, and Set boundaries', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  // Set 1: 6-0 Us (24 Me Winners)
+  // Set 2: 1 point (Opponents Winner) -> total 25 points, Set boundary after point 24
+  const history = [];
+  for (let i = 0; i < 24; i += 1) history.push(O.ME_WINNER);
+  history.push(O.OPP_WINNER);
+
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 960,
+    startTs: 1700650000,
+    endTs: 1700652000,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.INCOMPLETE,
+    history
+  }));
+
+  let detailReply1 = null;
+  let detailReply2 = null;
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 960 }, (r) => { detailReply1 = r; });
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 960 }, (r) => { detailReply2 = r; });
+
+  assert.equal(detailReply1.ok, true);
+  assert.ok(detailReply1.detail.analytics, 'detail must include analytics');
+  assert.deepEqual(detailReply1.detail.analytics, detailReply2.detail.analytics, 'analytics must be deterministic');
+
+  const tl = detailReply1.detail.analytics.timeline;
+  assert.equal(tl.total_points, 25);
+  assert.equal(tl.net_diff.me.length, 25);
+  assert.equal(tl.net_diff.me[23], 24);
+  assert.equal(tl.net_diff.me[24], 24);
+  assert.equal(tl.net_diff.partner[24], 0);
+  assert.equal(tl.net_diff.team[24], 24);
+  assert.equal(tl.net_diff.opponents[23], 0);
+  assert.equal(tl.net_diff.opponents[24], 1);
+  assert.equal(tl.momentum.length, 25);
+  assert.equal(tl.momentum[0], 25);
+  assert.ok(tl.momentum[23] > 99 && tl.momentum[23] <= 100);
+  assert.ok(tl.momentum[24] < tl.momentum[23] && tl.momentum[24] >= -100);
+  assert.deepEqual(tl.set_boundaries, [
+    { set_number: 2, point_index: 24, is_super_tiebreak: false }
+  ]);
+
+  // Coaching diagnostics (profile & clutch) are also attached deterministically
+  const profile = detailReply1.detail.analytics.profile;
+  assert.ok(profile, 'detail.analytics must include profile');
+  assert.equal(profile.point_ending_split.total_points, 25);
+  assert.equal(profile.point_ending_split.our_winners.count, 24);
+  assert.equal(profile.point_ending_split.opponents_winners.count, 1);
+  assert.equal(profile.workload.me_share_pct, 100);
+  assert.equal(profile.workload.partner_share_pct, 0);
+  assert.equal(profile.set_fade.sets.length, 2);
+  assert.ok(profile.set_fade.delta !== null);
+  assert.equal(profile.mental_reset.team.eligible_points, 0);
+  assert.equal(profile.mental_reset.team.bounce_back_pct, null);
+
+  const clutch = detailReply1.detail.analytics.clutch;
+  assert.ok(clutch, 'detail.analytics must include clutch');
+  assert.equal(clutch.deuce_rule, scoring.DeuceRule.GOLDEN_POINT);
+  assert.equal(clutch.conversion_and_saves.game_points.converted, 6);
+  assert.equal(clutch.conversion_and_saves.set_points.converted, 1);
+  assert.equal(clutch.total_clutch_points + clutch.total_neutral_points, 25);
+});
+
+test('get_match_detail serves Win Probability, Clutch Impact, Top Turning Points, and Open-Ended Set WP scope', () => {
+  const storage = createMockStorage();
+  const store = matchStoreMod.createMatchStore(storage);
+  const pebble = createMockPebble();
+  const handler = syncHandlerMod.createSyncHandler({ pebble, store });
+
+  const O = scoring.PointOutcome;
+  // Match 970: Completed Best of 3 Advantage win (6-0, 6-0) with a mix of outcomes including a deuce
+  const bo3Hist = [];
+  // Game 1 with deuce -> Ad-In -> Game
+  bo3Hist.push(O.ME_WINNER, O.PARTNER_WINNER, O.OPP_UE, O.OPP_WINNER, O.ME_UE, O.PARTNER_UE, O.ME_WINNER, O.PARTNER_WINNER);
+  // Remaining 11 games straight
+  for (let i = 0; i < 44; i += 1) bo3Hist.push(i % 2 === 0 ? O.ME_WINNER : O.OPP_UE);
+
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 970,
+    startTs: 1700800000,
+    endTs: 1700802400,
+    format: scoring.MatchFormat.BEST_OF_3,
+    deuceRule: scoring.DeuceRule.ADVANTAGE,
+    status: scoring.MatchStatus.COMPLETED,
+    history: bo3Hist
+  }));
+
+  // Match 971: Open-Ended 2-set match
+  const oeHist = new Array(24).fill(O.PARTNER_WINNER).concat([O.OPP_WINNER, O.ME_UE]);
+  handler.handleAppMessage(makeWatchPayload({
+    matchId: 971,
+    startTs: 1700810000,
+    endTs: 1700811800,
+    format: scoring.MatchFormat.OPEN_ENDED,
+    deuceRule: scoring.DeuceRule.GOLDEN_POINT,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    history: oeHist
+  }));
+
+  let bo3Reply = null;
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 970 }, (res) => { bo3Reply = res; });
+  assert.equal(bo3Reply.ok, true);
+  const bo3Analytics = bo3Reply.detail.analytics;
+  assert.equal(bo3Analytics.duration_seconds, 2400);
+  assert.equal(bo3Analytics.timeline.wp_scope, 'match');
+  assert.ok(Math.abs(bo3Analytics.timeline.wp_final - 100) < 1e-9);
+  assert.ok(
+    Math.abs(((bo3Analytics.clutch_impact.me + bo3Analytics.clutch_impact.partner) - bo3Analytics.clutch_impact.opponents) - 50) < 1e-9
+  );
+  assert.ok(bo3Analytics.turning_points.some((tp) => tp.direction === 'positive'));
+  assert.ok(bo3Analytics.turning_points.some((tp) => tp.direction === 'negative'));
+
+  let oeReply = null;
+  handler.handleConfigMessage({ type: 'get_match_detail', match_id: 971 }, (res) => { oeReply = res; });
+  assert.equal(oeReply.ok, true);
+  const oeAnalytics = oeReply.detail.analytics;
+  assert.equal(oeAnalytics.timeline.wp_scope, 'set');
+  assert.equal(oeAnalytics.timeline.set_final_wp.length, 2);
+  assert.ok(Math.abs(oeAnalytics.timeline.set_final_wp[0] - 100) < 1e-9);
+  assert.ok(oeAnalytics.timeline.set_final_wp[1] < 50);
+});
+

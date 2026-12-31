@@ -327,16 +327,87 @@ function netDiffTeam(state) {
   return netDiffMe(state) + netDiffPartner(state);
 }
 
+function netDiffOpponents(state) {
+  return state.stats[PointOutcome.OPP_WINNER] - state.stats[PointOutcome.OPP_UE];
+}
+
 var POINT_LABELS = ['0', '15', '30', '40', 'Ad'];
 
+var OUTCOME_ATTRIBUTION = [
+  { key: 'me', sign: 1 },         // ME_WINNER
+  { key: 'partner', sign: 1 },    // PARTNER_WINNER
+  { key: 'opponents', sign: -1 }, // OPP_UE
+  { key: 'me', sign: -1 },        // ME_UE
+  { key: 'partner', sign: -1 },   // PARTNER_UE
+  { key: 'opponents', sign: 1 }   // OPP_WINNER
+];
+
+function applyOutcomeAttribution(totals, outcome, magnitude) {
+  var entry = OUTCOME_ATTRIBUTION[outcome];
+  if (!entry) {
+    return;
+  }
+  totals[entry.key] += entry.sign * magnitude;
+}
+
 function computeNetDiffFromStats(stats) {
-  var me = stats[PointOutcome.ME_WINNER] - stats[PointOutcome.ME_UE];
-  var partner = stats[PointOutcome.PARTNER_WINNER] - stats[PointOutcome.PARTNER_UE];
+  var me = (stats[PointOutcome.ME_WINNER] || 0) - (stats[PointOutcome.ME_UE] || 0);
+  var partner = (stats[PointOutcome.PARTNER_WINNER] || 0) - (stats[PointOutcome.PARTNER_UE] || 0);
+  var opponents = (stats[PointOutcome.OPP_WINNER] || 0) - (stats[PointOutcome.OPP_UE] || 0);
   return {
     me: me,
     partner: partner,
-    team: me + partner
+    team: me + partner,
+    opponents: opponents
   };
+}
+
+function resolveMatchRules(detailed, options) {
+  var opts = options && typeof options === 'object' ? options : {};
+  var format;
+  var deuceRule;
+  var sets = detailed && Array.isArray(detailed.sets) ? detailed.sets : [];
+  var sIdx;
+  var gIdx;
+  var pIdx;
+
+  if (typeof opts.format === 'number') {
+    format = opts.format;
+  } else if (detailed && typeof detailed.format === 'number') {
+    format = detailed.format;
+  } else if (detailed && detailed.status === MatchStatus.OPEN_ENDED) {
+    format = MatchFormat.OPEN_ENDED;
+  } else {
+    format = MatchFormat.BEST_OF_3;
+    for (sIdx = 0; sIdx < sets.length; sIdx += 1) {
+      if (sets[sIdx] && sets[sIdx].is_super_tiebreak) {
+        format = MatchFormat.SUPER_TIEBREAK;
+        break;
+      }
+    }
+  }
+
+  if (typeof opts.deuce_rule === 'number') {
+    deuceRule = opts.deuce_rule;
+  } else if (detailed && typeof detailed.deuce_rule === 'number') {
+    deuceRule = detailed.deuce_rule;
+  } else {
+    deuceRule = DeuceRule.GOLDEN_POINT;
+    for (sIdx = 0; sIdx < sets.length && deuceRule === DeuceRule.GOLDEN_POINT; sIdx += 1) {
+      var games = sets[sIdx] && Array.isArray(sets[sIdx].games) ? sets[sIdx].games : [];
+      for (gIdx = 0; gIdx < games.length && deuceRule === DeuceRule.GOLDEN_POINT; gIdx += 1) {
+        var pts = games[gIdx] && Array.isArray(games[gIdx].points) ? games[gIdx].points : [];
+        for (pIdx = 0; pIdx < pts.length; pIdx += 1) {
+          if (pts[pIdx].score_after === 'Ad-In' || pts[pIdx].score_after === 'Ad-Out') {
+            deuceRule = DeuceRule.ADVANTAGE;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return { format: format, deuce_rule: deuceRule };
 }
 
 function replayDetailed(log) {
@@ -369,7 +440,7 @@ function replayDetailed(log) {
         is_super_tiebreak: false,
         is_complete: false,
         stats: [0, 0, 0, 0, 0, 0],
-        net_diff: { me: 0, partner: 0, team: 0 },
+        net_diff: { me: 0, partner: 0, team: 0, opponents: 0 },
         total_points: 0,
         games: []
       });
@@ -460,6 +531,8 @@ function replayDetailed(log) {
 
   return {
     state: state,
+    format: log.format,
+    deuce_rule: log.deuce_rule,
     status: getMatchStatus(log, state),
     net_diff: computeNetDiffFromStats(state.stats),
     total_points: totalPoints,
@@ -528,6 +601,10 @@ module.exports = {
   netDiffMe: netDiffMe,
   netDiffPartner: netDiffPartner,
   netDiffTeam: netDiffTeam,
+  netDiffOpponents: netDiffOpponents,
+  computeNetDiffFromStats: computeNetDiffFromStats,
+  applyOutcomeAttribution: applyOutcomeAttribution,
+  resolveMatchRules: resolveMatchRules,
   packHistory: packHistory,
   unpackHistory: unpackHistory
 };

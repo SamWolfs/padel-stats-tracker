@@ -3,6 +3,7 @@
  * CSV export for archived Match Records (ES2015 CommonJS for Webpack 1 / Acorn 3).
  */
 var scoring = require('./scoring');
+var analytics = require('./analytics');
 var isIntegerInRange = require('./validation').isIntegerInRange;
 
 var BACKUP_APP_ID = 'padel-stats';
@@ -289,7 +290,9 @@ var CSV_HEADERS = [
   'partner_net_differential',
   'team_net_differential',
   'total_points',
-  'notes'
+  'notes',
+  'opponents_net_differential',
+  'duration_seconds'
 ];
 
 var FORMAT_LABELS = {
@@ -369,6 +372,8 @@ function serializeMatchesCsv(records) {
     if (rec.status === scoring.MatchStatus.COMPLETED) {
       resultLabel = detailed.state.our_team_won ? 'Win' : 'Loss';
     }
+    var duration = analytics.computeMatchDuration(rec);
+    var durationSeconds = duration === null ? '' : duration;
     lines.push(formatCsvRow([
       rec.match_id,
       formatIsoTimestamp(ts),
@@ -390,7 +395,9 @@ function serializeMatchesCsv(records) {
       detailed.net_diff.partner,
       detailed.net_diff.team,
       detailed.total_points,
-      typeof rec.notes === 'string' ? rec.notes : ''
+      typeof rec.notes === 'string' ? rec.notes : '',
+      detailed.net_diff.opponents,
+      durationSeconds
     ]));
   }
   return lines.join('\r\n') + '\r\n';

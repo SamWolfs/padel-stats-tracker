@@ -95,7 +95,7 @@ Run either suite individually:
 
 ```bash
 npm run test:c    # Compiles & runs all 7 host C99 test binaries (-Wall -Wextra -Werror)
-npm run test:js   # Runs all 6 Node.js test suites via node --test
+npm run test:js   # Runs all 8 Node.js test suites via node --test
 ```
 
 ## Running in the Emulator
