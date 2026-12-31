@@ -48,6 +48,8 @@ test('computeAggregateStats handles empty match list cleanly', () => {
   assert.equal(res.averages.opponents.net_diff, 0);
   assert.deepEqual(res.partners, []);
   assert.equal(res.selected_partner, '');
+  assert.deepEqual(res.efficiency_profile, []);
+  assert.deepEqual(res.form_trend, []);
 });
 
 test('computeAggregateStats excludes Incomplete and Open-Ended from W/L while including all in averages and Partner filters', () => {
@@ -186,4 +188,166 @@ test('computeAggregateStats returns null win rate when only Incomplete and Open-
   assertApprox(res.averages.team.winners, 2.5);
   assertApprox(res.averages.team.unforced_errors, 1.0);
   assertApprox(res.averages.team.net_diff, 1.5);
+});
+
+test('computeAggregateStats builds Efficiency Profile Quadrant and oldest-to-newest Form Trend respecting Partner filter and identical timestamps', () => {
+  const O = scoring.PointOutcome;
+
+  // Match 201 (oldest, ts=1700001000): Completed WIN with Alex
+  // 48 pts: 24 Me W, 12 Partner W, 12 Opp UE -> Team W = 36 (75.0%), Team UE = 0 (0.0%), Team Net = +36
+  const histWin = [];
+  for (let i = 0; i < 24; i += 1) histWin.push(O.ME_WINNER);
+  for (let i = 0; i < 12; i += 1) histWin.push(O.PARTNER_WINNER);
+  for (let i = 0; i < 12; i += 1) histWin.push(O.OPP_UE);
+
+  // Match 202 (ts=1700002000): Completed LOSS with Alex
+  // 48 pts: 24 Me UE, 12 Partner UE, 12 Opp W -> Team W = 0 (0.0%), Team UE = 36 (75.0%), Team Net = -36
+  const histLoss = [];
+  for (let i = 0; i < 24; i += 1) histLoss.push(O.ME_UE);
+  for (let i = 0; i < 12; i += 1) histLoss.push(O.PARTNER_UE);
+  for (let i = 0; i < 12; i += 1) histLoss.push(O.OPP_WINNER);
+
+  // Match 203 (identical ts=1700002000, higher match_id): Incomplete with Sam
+  // 10 pts: 3 Me W, 1 Partner W, 2 Me UE, 1 Partner UE, 3 Opp W -> Team W = 4 (40.0%), Team UE = 3 (30.0%), Team Net = +1
+  const histInc = [
+    O.ME_WINNER, O.ME_WINNER, O.ME_WINNER, O.PARTNER_WINNER,
+    O.ME_UE, O.ME_UE, O.PARTNER_UE,
+    O.OPP_WINNER, O.OPP_WINNER, O.OPP_WINNER
+  ];
+
+  // Match 204 (newest, ts=1700003000): Open-Ended with Alex
+  // 8 pts: 2 Me W, 2 Partner UE, 2 Opp UE, 2 Opp W -> Team W = 2 (25.0%), Team UE = 2 (25.0%), Team Net = 0
+  const histOpen = [
+    O.ME_WINNER, O.ME_WINNER,
+    O.PARTNER_UE, O.PARTNER_UE,
+    O.OPP_UE, O.OPP_UE,
+    O.OPP_WINNER, O.OPP_WINNER
+  ];
+
+  // Supply in newest-first order (like match_store.listMatches()) to confirm sorting does not mutate input
+  const recordsNewestFirst = [
+    {
+      ...makeRecord({ matchId: 204, format: scoring.MatchFormat.OPEN_ENDED, status: scoring.MatchStatus.OPEN_ENDED, history: histOpen, partner: 'Alex' }),
+      start_timestamp: 1700002500,
+      end_timestamp: 1700003000
+    },
+    {
+      ...makeRecord({ matchId: 203, status: scoring.MatchStatus.INCOMPLETE, history: histInc, partner: 'Sam' }),
+      start_timestamp: 1700001500,
+      end_timestamp: 1700002000
+    },
+    {
+      ...makeRecord({ matchId: 202, status: scoring.MatchStatus.COMPLETED, history: histLoss, partner: 'Alex' }),
+      start_timestamp: 1700001500,
+      end_timestamp: 1700002000
+    },
+    {
+      ...makeRecord({ matchId: 201, status: scoring.MatchStatus.COMPLETED, history: histWin, partner: 'Alex' }),
+      start_timestamp: 1700000500,
+      end_timestamp: 1700001000
+    }
+  ];
+
+  const inputOrderBefore = recordsNewestFirst.map((r) => r.match_id);
+  const all = aggregateStats.computeAggregateStats(recordsNewestFirst);
+  assert.deepEqual(recordsNewestFirst.map((r) => r.match_id), inputOrderBefore, 'must not mutate input records array');
+
+  // Chronological oldest-to-newest: 201, 202, 203 (tie-broken by match_id asc), 204
+  assert.deepEqual(all.efficiency_profile.map((p) => p.match_id), [201, 202, 203, 204]);
+  assert.deepEqual(all.form_trend.map((p) => p.match_id), [201, 202, 203, 204]);
+
+  assert.deepEqual(all.efficiency_profile[0], {
+    match_id: 201,
+    timestamp: 1700001000,
+    status: scoring.MatchStatus.COMPLETED,
+    result: 'win',
+    our_team_won: true,
+    partner: 'Alex',
+    winner_pct: 75,
+    unforced_error_pct: 0
+  });
+  assert.deepEqual(all.efficiency_profile[1], {
+    match_id: 202,
+    timestamp: 1700002000,
+    status: scoring.MatchStatus.COMPLETED,
+    result: 'loss',
+    our_team_won: false,
+    partner: 'Alex',
+    winner_pct: 0,
+    unforced_error_pct: 75
+  });
+  assert.deepEqual(all.efficiency_profile[2], {
+    match_id: 203,
+    timestamp: 1700002000,
+    status: scoring.MatchStatus.INCOMPLETE,
+    result: null,
+    our_team_won: null,
+    partner: 'Sam',
+    winner_pct: 40,
+    unforced_error_pct: 30
+  });
+  assert.deepEqual(all.efficiency_profile[3], {
+    match_id: 204,
+    timestamp: 1700003000,
+    status: scoring.MatchStatus.OPEN_ENDED,
+    result: null,
+    our_team_won: null,
+    partner: 'Alex',
+    winner_pct: 25,
+    unforced_error_pct: 25
+  });
+
+  assert.deepEqual(all.form_trend, [
+    {
+      match_id: 201,
+      timestamp: 1700001000,
+      status: scoring.MatchStatus.COMPLETED,
+      result: 'win',
+      partner: 'Alex',
+      net_diff: 36,
+      winner_pct: 75,
+      unforced_error_pct: 0
+    },
+    {
+      match_id: 202,
+      timestamp: 1700002000,
+      status: scoring.MatchStatus.COMPLETED,
+      result: 'loss',
+      partner: 'Alex',
+      net_diff: -36,
+      winner_pct: 0,
+      unforced_error_pct: 75
+    },
+    {
+      match_id: 203,
+      timestamp: 1700002000,
+      status: scoring.MatchStatus.INCOMPLETE,
+      result: null,
+      partner: 'Sam',
+      net_diff: 1,
+      winner_pct: 40,
+      unforced_error_pct: 30
+    },
+    {
+      match_id: 204,
+      timestamp: 1700003000,
+      status: scoring.MatchStatus.OPEN_ENDED,
+      result: null,
+      partner: 'Alex',
+      net_diff: 0,
+      winner_pct: 25,
+      unforced_error_pct: 25
+    }
+  ]);
+
+  // Partner filter scopes both arrays to Alex (201, 202, 204)
+  const alexOnly = aggregateStats.computeAggregateStats(recordsNewestFirst, { partner: 'Alex' });
+  assert.deepEqual(alexOnly.efficiency_profile.map((p) => p.match_id), [201, 202, 204]);
+  assert.deepEqual(alexOnly.form_trend.map((p) => p.match_id), [201, 202, 204]);
+
+  // Single-match filter (Sam) produces 1-element arrays
+  const samOnly = aggregateStats.computeAggregateStats(recordsNewestFirst, { partner: 'Sam' });
+  assert.equal(samOnly.efficiency_profile.length, 1);
+  assert.equal(samOnly.form_trend.length, 1);
+  assert.equal(samOnly.form_trend[0].net_diff, 1);
 });
