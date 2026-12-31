@@ -800,6 +800,7 @@ test('get_match_detail serves Win Probability, Clutch Impact, Top Turning Points
   handler.handleConfigMessage({ type: 'get_match_detail', match_id: 970 }, (res) => { bo3Reply = res; });
   assert.equal(bo3Reply.ok, true);
   const bo3Analytics = bo3Reply.detail.analytics;
+  assert.equal(bo3Analytics.duration_seconds, 2400);
   assert.equal(bo3Analytics.timeline.wp_scope, 'match');
   assert.ok(Math.abs(bo3Analytics.timeline.wp_final - 100) < 1e-9);
   assert.ok(

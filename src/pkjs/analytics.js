@@ -1,15 +1,15 @@
 /*
  * Pure, stateless match analytics engine (ES5/ES2015 CommonJS).
- * Derives Match Timeline series (Net Differential, Momentum, and Set boundaries)
+ * Derives Match Duration, Match Timeline series (Net Differential, Momentum,
+ * Win Probability, Clutch Impact, Top Turning Points, Set boundaries),
+ * Match Profile & Flow diagnostics, and Clutch Performance metrics
  * deterministically from replayed Match Record point history.
  */
 var scoring = require('./scoring');
 var winProbability = require('./win_probability');
 
 var PointOutcome = scoring.PointOutcome;
-var MatchFormat = scoring.MatchFormat;
 var DeuceRule = scoring.DeuceRule;
-var MatchStatus = scoring.MatchStatus;
 var PointMilestone = scoring.PointMilestone;
 var MOMENTUM_ALPHA = 0.25;
 
@@ -55,9 +55,7 @@ function computeTimeline(detailed) {
   var setBoundaries = [];
   var setRanges = [];
 
-  var meCum = 0;
-  var partnerCum = 0;
-  var oppCum = 0;
+  var cumNet = { me: 0, partner: 0, opponents: 0 };
   var ema = 0;
   var totalPoints = 0;
 
@@ -79,29 +77,17 @@ function computeTimeline(detailed) {
         var pt = points[pIdx];
         var outcome = pt.outcome;
 
-        if (outcome === PointOutcome.ME_WINNER) {
-          meCum += 1;
-        } else if (outcome === PointOutcome.ME_UE) {
-          meCum -= 1;
-        } else if (outcome === PointOutcome.PARTNER_WINNER) {
-          partnerCum += 1;
-        } else if (outcome === PointOutcome.PARTNER_UE) {
-          partnerCum -= 1;
-        } else if (outcome === PointOutcome.OPP_WINNER) {
-          oppCum += 1;
-        } else if (outcome === PointOutcome.OPP_UE) {
-          oppCum -= 1;
-        }
+        scoring.applyOutcomeAttribution(cumNet, outcome, 1);
 
         var signal = pt.our_team_point ? 1 : -1;
         ema = MOMENTUM_ALPHA * signal + (1 - MOMENTUM_ALPHA) * ema;
 
         totalPoints += 1;
         setPointsCount += 1;
-        meSeries.push(meCum);
-        partnerSeries.push(partnerCum);
-        teamSeries.push(meCum + partnerCum);
-        oppSeries.push(oppCum);
+        meSeries.push(cumNet.me);
+        partnerSeries.push(cumNet.partner);
+        teamSeries.push(cumNet.me + cumNet.partner);
+        oppSeries.push(cumNet.opponents);
         momentumSeries.push(clamp(roundSymmetric2(ema * 100), -100, 100));
       }
     }
@@ -260,13 +246,13 @@ function computeMatchProfile(detailed) {
   var meB2bUe = 0;
 
   for (sIdx = 0; sIdx < sets.length; sIdx += 1) {
-    var mrSet = sets[sIdx];
-    var mrGames = mrSet && Array.isArray(mrSet.games) ? mrSet.games : [];
+    var resetSet = sets[sIdx];
+    var resetGames = resetSet && Array.isArray(resetSet.games) ? resetSet.games : [];
     var setPoints = [];
     var gIdx;
     var pIdx;
-    for (gIdx = 0; gIdx < mrGames.length; gIdx += 1) {
-      var gPts = mrGames[gIdx] && Array.isArray(mrGames[gIdx].points) ? mrGames[gIdx].points : [];
+    for (gIdx = 0; gIdx < resetGames.length; gIdx += 1) {
+      var gPts = resetGames[gIdx] && Array.isArray(resetGames[gIdx].points) ? resetGames[gIdx].points : [];
       for (pIdx = 0; pIdx < gPts.length; pIdx += 1) {
         setPoints.push(gPts[pIdx]);
       }
@@ -326,61 +312,6 @@ function computeMatchProfile(detailed) {
   };
 }
 
-function computeNetDiff(stats) {
-  var me = (stats[PointOutcome.ME_WINNER] || 0) - (stats[PointOutcome.ME_UE] || 0);
-  var partner = (stats[PointOutcome.PARTNER_WINNER] || 0) - (stats[PointOutcome.PARTNER_UE] || 0);
-  var opponents = (stats[PointOutcome.OPP_WINNER] || 0) - (stats[PointOutcome.OPP_UE] || 0);
-  return {
-    me: me,
-    partner: partner,
-    team: me + partner,
-    opponents: opponents
-  };
-}
-
-function resolveMatchRules(detailed, matchRecord) {
-  var format = null;
-  var deuceRule = null;
-  var sets = detailed && Array.isArray(detailed.sets) ? detailed.sets : [];
-  var sIdx;
-  var gIdx;
-  var pIdx;
-
-  if (matchRecord && typeof matchRecord.format === 'number') {
-    format = matchRecord.format;
-  } else if (detailed && detailed.status === MatchStatus.OPEN_ENDED) {
-    format = MatchFormat.OPEN_ENDED;
-  } else {
-    format = MatchFormat.BEST_OF_3;
-    for (sIdx = 0; sIdx < sets.length; sIdx += 1) {
-      if (sets[sIdx] && sets[sIdx].is_super_tiebreak) {
-        format = MatchFormat.SUPER_TIEBREAK;
-        break;
-      }
-    }
-  }
-
-  if (matchRecord && typeof matchRecord.deuce_rule === 'number') {
-    deuceRule = matchRecord.deuce_rule;
-  } else {
-    deuceRule = DeuceRule.GOLDEN_POINT;
-    for (sIdx = 0; sIdx < sets.length && deuceRule === DeuceRule.GOLDEN_POINT; sIdx += 1) {
-      var games = sets[sIdx] && Array.isArray(sets[sIdx].games) ? sets[sIdx].games : [];
-      for (gIdx = 0; gIdx < games.length && deuceRule === DeuceRule.GOLDEN_POINT; gIdx += 1) {
-        var pts = games[gIdx] && Array.isArray(games[gIdx].points) ? games[gIdx].points : [];
-        for (pIdx = 0; pIdx < pts.length; pIdx += 1) {
-          if (pts[pIdx].score_after === 'Ad-In' || pts[pIdx].score_after === 'Ad-Out') {
-            deuceRule = DeuceRule.ADVANTAGE;
-            break;
-          }
-        }
-      }
-    }
-  }
-
-  return { format: format, deuce_rule: deuceRule };
-}
-
 function makeConversionBucket() {
   return {
     converted: 0,
@@ -415,12 +346,12 @@ function makeTiebreakBucket() {
 
 function finalizeTiebreakBucket(bucket) {
   bucket.point_win_pct = roundPctOrNull(bucket.points_won, bucket.points_played);
-  bucket.net_diff = computeNetDiff(bucket.stats);
+  bucket.net_diff = scoring.computeNetDiffFromStats(bucket.stats);
   return bucket;
 }
 
 function computeClutchPerformance(detailed, matchRecord) {
-  var rules = resolveMatchRules(detailed, matchRecord);
+  var rules = scoring.resolveMatchRules(detailed, matchRecord);
   var format = rules.format;
   var deuceRule = rules.deuce_rule;
 
@@ -583,6 +514,7 @@ function computeClutchPerformance(detailed, matchRecord) {
       else tbBucket.points_lost += 1;
     }
 
+    liveLog.history.length = 0;
     scoring.recordPoint(liveLog, liveState, outcome);
   }
 
@@ -626,8 +558,8 @@ function computeClutchPerformance(detailed, matchRecord) {
     clutch_win_pct: roundPctOrNull(clutchWon, totalClutch),
     clutch_stats: clutchStats,
     neutral_stats: neutralStats,
-    clutch_net_diff: computeNetDiff(clutchStats),
-    neutral_net_diff: computeNetDiff(neutralStats),
+    clutch_net_diff: scoring.computeNetDiffFromStats(clutchStats),
+    neutral_net_diff: scoring.computeNetDiffFromStats(neutralStats),
     golden_point: {
       won: gpWon,
       lost: gpLost,
@@ -657,7 +589,7 @@ function computeClutchPerformance(detailed, matchRecord) {
         points_lost: combinedTbPtsLost,
         point_win_pct: roundPctOrNull(combinedTbPtsWon, combinedTbPts),
         stats: combinedTbStats,
-        net_diff: computeNetDiff(combinedTbStats),
+        net_diff: scoring.computeNetDiffFromStats(combinedTbStats),
         played: tbBucket.played + stbBucket.played,
         finished: combinedTbFinished,
         won: combinedTbWon,
@@ -668,22 +600,44 @@ function computeClutchPerformance(detailed, matchRecord) {
   };
 }
 
+function computeMatchDuration(matchRecord) {
+  if (!matchRecord || typeof matchRecord !== 'object') {
+    return null;
+  }
+  var startTs = matchRecord.start_timestamp;
+  var endTs = matchRecord.end_timestamp;
+  if (typeof startTs !== 'number' || typeof endTs !== 'number' ||
+      !isFinite(startTs) || !isFinite(endTs) ||
+      startTs <= 0 || endTs <= startTs) {
+    return null;
+  }
+  return endTs - startTs;
+}
+
 function computeMatchAnalytics(detailed, matchRecord) {
-  var timeline = computeTimeline(detailed, matchRecord);
+  var baseTimeline = computeTimeline(detailed);
   var wpOpts = matchRecord && typeof matchRecord === 'object'
     ? { format: matchRecord.format, deuce_rule: matchRecord.deuce_rule }
     : {};
   var wpAnalysis = winProbability.computeWinProbabilityAnalysis(detailed, wpOpts);
 
-  timeline.win_probability = wpAnalysis.win_probability;
-  timeline.point_importance = wpAnalysis.point_importance;
-  timeline.wp_delta = wpAnalysis.wp_delta;
-  timeline.wp_scope = wpAnalysis.wp_scope;
-  timeline.wp_start = wpAnalysis.wp_start;
-  timeline.wp_final = wpAnalysis.wp_final;
-  timeline.set_final_wp = wpAnalysis.set_final_wp;
+  var timeline = {
+    total_points: baseTimeline.total_points,
+    net_diff: baseTimeline.net_diff,
+    momentum: baseTimeline.momentum,
+    set_boundaries: baseTimeline.set_boundaries,
+    sets: baseTimeline.sets,
+    win_probability: wpAnalysis.win_probability,
+    point_importance: wpAnalysis.point_importance,
+    wp_delta: wpAnalysis.wp_delta,
+    wp_scope: wpAnalysis.wp_scope,
+    wp_start: wpAnalysis.wp_start,
+    wp_final: wpAnalysis.wp_final,
+    set_final_wp: wpAnalysis.set_final_wp
+  };
 
   return {
+    duration_seconds: computeMatchDuration(matchRecord),
     timeline: timeline,
     clutch_impact: wpAnalysis.clutch_impact,
     turning_points: wpAnalysis.turning_points,
@@ -694,6 +648,10 @@ function computeMatchAnalytics(detailed, matchRecord) {
 
 module.exports = {
   MOMENTUM_ALPHA: MOMENTUM_ALPHA,
+  round1: round1,
+  roundPct: roundPct,
+  roundPctOrNull: roundPctOrNull,
+  computeMatchDuration: computeMatchDuration,
   computeTimeline: computeTimeline,
   computeMatchProfile: computeMatchProfile,
   computeClutchPerformance: computeClutchPerformance,

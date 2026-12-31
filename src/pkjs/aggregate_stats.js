@@ -11,6 +11,10 @@
 var scoring = require('./scoring');
 var analytics = require('./analytics');
 
+var round1 = analytics.round1;
+var roundPct = analytics.roundPct;
+var roundPctOrNull = analytics.roundPctOrNull;
+
 function collectPartners(records) {
   var seen = {};
   var partners = [];
@@ -44,25 +48,6 @@ function compareMatchesOldestFirst(a, b) {
     return sa - sb;
   }
   return (a.match_id || 0) - (b.match_id || 0);
-}
-
-function round1(val) {
-  var rounded = Math.round(val * 10) / 10;
-  return rounded === 0 ? 0 : rounded;
-}
-
-function roundPct(numerator, denominator) {
-  if (denominator <= 0) {
-    return 0;
-  }
-  return Math.round((numerator / denominator) * 1000) / 10;
-}
-
-function roundPctOrNull(numerator, denominator) {
-  if (denominator <= 0) {
-    return null;
-  }
-  return Math.round((numerator / denominator) * 1000) / 10;
 }
 
 function comparePartnerChemistryRows(a, b) {
@@ -183,8 +168,8 @@ function computeAggregateStats(records, options) {
 
     var mTeamW = mMeW + mPartnerW;
     var mTeamUe = mMeUe + mPartnerUe;
-    var mTeamNet = mTeamW - mTeamUe;
-    var mPoints = mMeW + mPartnerW + mOppUe + mMeUe + mPartnerUe + mOppW;
+    var mTeamNet = detailed.net_diff.team;
+    var mPoints = detailed.total_points;
     var mWinnerPct = roundPct(mTeamW, mPoints);
     var mUnforcedErrorPct = roundPct(mTeamUe, mPoints);
     var mTimestamp = rec.end_timestamp || rec.start_timestamp || 0;
@@ -241,7 +226,7 @@ function computeAggregateStats(records, options) {
         }
       }
       bucket.teamNetSum += mTeamNet;
-      bucket.meNetSum += (mMeW - mMeUe);
+      bucket.meNetSum += detailed.net_diff.me;
       bucket.gpWon += clutch.golden_point.won;
       bucket.gpLost += clutch.golden_point.lost;
       bucket.gpTotal += clutch.golden_point.total;
@@ -291,7 +276,7 @@ function computeAggregateStats(records, options) {
   var oppNet = oppWinners - oppUe;
 
   var winRate = completedMatches > 0 ? (wins / completedMatches) : null;
-  var winRatePct = completedMatches > 0 ? (Math.round((wins / completedMatches) * 1000) / 10) : null;
+  var winRatePct = roundPctOrNull(wins, completedMatches);
   var div = totalMatches > 0 ? totalMatches : 1;
 
   return {

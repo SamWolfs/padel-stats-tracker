@@ -529,6 +529,12 @@
       border: 1px solid var(--warn-border);
     }
 
+    .badge-warn {
+      background: var(--warn-bg);
+      color: var(--warn);
+      border: 1px solid var(--warn-border);
+    }
+
     .badge-open {
       background: var(--surface-alt);
       color: var(--text);
@@ -1846,6 +1852,30 @@
     (function (global) {
       'use strict';
 
+      var DEUCE_RULE = {
+        GOLDEN_POINT: 0,
+        ADVANTAGE: 1
+      };
+
+      var MATCH_STATUS = {
+        COMPLETED: 0,
+        INCOMPLETE: 1,
+        OPEN_ENDED: 2
+      };
+
+      var OUR_TEAM_OUTCOME_MAX = 2;
+
+      var TIMELINE_LAYOUT = {
+        width: 360,
+        height: 190,
+        padLeft: 36,
+        padRight: 12,
+        padTop: 22,
+        padBottom: 24,
+        plotW: 312,
+        plotH: 144
+      };
+
       var FORMAT_LABELS = {
         0: 'Best of 3',
         1: 'Best of 3 (Super-Tiebreak)',
@@ -1949,12 +1979,11 @@
         return month + ' ' + day + ', ' + year + ' · ' + hours + ':' + mins;
       }
 
-      function formatMatchDuration(startTs, endTs) {
-        if (typeof startTs !== 'number' || typeof endTs !== 'number' ||
-            startTs <= 0 || endTs <= startTs) {
+      function formatDurationSeconds(durationSecs) {
+        if (typeof durationSecs !== 'number' || !isFinite(durationSecs) || durationSecs <= 0) {
           return '';
         }
-        var totalSecs = Math.round(endTs - startTs);
+        var totalSecs = Math.round(durationSecs);
         if (totalSecs <= 0) {
           return '';
         }
@@ -1970,9 +1999,35 @@
         return mins + 'm';
       }
 
+      function resolveMatchDurationSeconds(match, detail) {
+        if (detail && detail.analytics &&
+            Object.prototype.hasOwnProperty.call(detail.analytics, 'duration_seconds')) {
+          return detail.analytics.duration_seconds;
+        }
+        if (match && typeof match.start_timestamp === 'number' &&
+            typeof match.end_timestamp === 'number' &&
+            match.start_timestamp > 0 &&
+            match.end_timestamp > match.start_timestamp) {
+          return match.end_timestamp - match.start_timestamp;
+        }
+        return null;
+      }
+
       function formatNetDiff(val) {
         if (val > 0) return '+' + val;
         return String(val);
+      }
+
+      function roundTo1Decimal(val) {
+        var n = Number(val || 0);
+        if (!isFinite(n)) {
+          return 0;
+        }
+        var rounded = Math.round(Math.abs(n) * 10) / 10;
+        if (rounded === 0) {
+          return 0;
+        }
+        return n < 0 ? -rounded : rounded;
       }
 
       function formatAvg(val) {
@@ -1981,28 +2036,29 @@
       }
 
       function formatSignedAvg(val) {
-        var n = Number(val || 0);
-        var fixed = n.toFixed(1);
-        if (n > 0) return '+' + fixed;
+        var rounded = roundTo1Decimal(val);
+        var fixed = rounded.toFixed(1);
+        if (rounded > 0) return '+' + fixed;
         return fixed;
       }
 
       function netDiffClass(val) {
-        if (val > 0) return 'net-pos';
-        if (val < 0) return 'net-neg';
+        var rounded = roundTo1Decimal(val);
+        if (rounded > 0) return 'net-pos';
+        if (rounded < 0) return 'net-neg';
         return 'net-zero';
       }
 
       function renderStatusBadges(item) {
         var parts = [];
-        if (item.status === 0) {
+        if (item.status === MATCH_STATUS.COMPLETED) {
           parts.push(
             '<span class="badge ' + (item.our_team_won ? 'badge-win' : 'badge-loss') + '">' +
               (item.our_team_won ? 'WIN' : 'LOSS') +
             '</span>'
           );
           parts.push('<span class="badge badge-completed">Completed</span>');
-        } else if (item.status === 1) {
+        } else if (item.status === MATCH_STATUS.INCOMPLETE) {
           parts.push('<span class="badge badge-incomplete">Incomplete</span>');
         } else {
           parts.push('<span class="badge badge-open">Open-Ended</span>');
@@ -2161,22 +2217,28 @@
         if (confirmBox) confirmBox.hidden = true;
       }
 
-      function fmtSvgCoord(val) {
-        if (typeof val !== 'number' || !isFinite(val)) {
+      function formatCoord(val) {
+        var num = Number(val);
+        if (!isFinite(num)) {
           return '0';
         }
-        return String(Math.round(val * 100) / 100);
+        var rounded = Math.round(num * 100) / 100;
+        return String(rounded === 0 ? 0 : rounded);
       }
 
-      function renderSetDividersSvg(timeline, xForPoint, padLeft, padTop, plotW, plotH) {
+      function renderSetDividersSvg(timeline, xForPoint, layout) {
         var boundaries = timeline && Array.isArray(timeline.set_boundaries) ? timeline.set_boundaries : [];
         if (boundaries.length === 0) {
           return '';
         }
+        var padLeft = layout.padLeft;
+        var padTop = layout.padTop;
+        var plotW = layout.plotW;
+        var plotH = layout.plotH;
         var parts = [];
         var yBottom = padTop + plotH;
         parts.push(
-          '<text class="timeline-set-label" x="' + fmtSvgCoord(padLeft + 3) + '" y="' + fmtSvgCoord(padTop - 6) + '" text-anchor="start">Set 1</text>'
+          '<text class="timeline-set-label" x="' + formatCoord(padLeft + 3) + '" y="' + formatCoord(padTop - 6) + '" text-anchor="start">Set 1</text>'
         );
         var i;
         for (i = 0; i < boundaries.length; i += 1) {
@@ -2184,14 +2246,15 @@
           var bx = xForPoint(b.point_index);
           var label = b.is_super_tiebreak ? 'Super-Tiebreak' : ('Set ' + b.set_number);
           var maxLabelX = padLeft + plotW - 4;
-          var textAnchor = bx > maxLabelX - 42 ? 'end' : 'start';
+          var rightFlipMargin = Math.max(42, label.length * 5.2 + 8);
+          var textAnchor = bx > maxLabelX - rightFlipMargin ? 'end' : 'start';
           var labelX = textAnchor === 'end' ? (bx - 3) : (bx + 3);
           parts.push(
-            '<line class="timeline-set-divider" x1="' + fmtSvgCoord(bx) + '" y1="' + fmtSvgCoord(padTop) +
-            '" x2="' + fmtSvgCoord(bx) + '" y2="' + fmtSvgCoord(yBottom) + '" />'
+            '<line class="timeline-set-divider" x1="' + formatCoord(bx) + '" y1="' + formatCoord(padTop) +
+            '" x2="' + formatCoord(bx) + '" y2="' + formatCoord(yBottom) + '" />'
           );
           parts.push(
-            '<text class="timeline-set-label" x="' + fmtSvgCoord(labelX) + '" y="' + fmtSvgCoord(padTop - 6) +
+            '<text class="timeline-set-label" x="' + formatCoord(labelX) + '" y="' + formatCoord(padTop - 6) +
             '" text-anchor="' + textAnchor + '">' + escapeHtml(label) + '</text>'
           );
         }
@@ -2200,14 +2263,13 @@
 
       function renderNetDiffSvg(timeline) {
         var totalPts = timeline.total_points;
-        var W = 360;
-        var H = 190;
-        var padLeft = 36;
-        var padRight = 12;
-        var padTop = 22;
-        var padBottom = 24;
-        var plotW = W - padLeft - padRight;
-        var plotH = H - padTop - padBottom;
+        var layout = TIMELINE_LAYOUT;
+        var W = layout.width;
+        var H = layout.height;
+        var padLeft = layout.padLeft;
+        var padTop = layout.padTop;
+        var plotW = layout.plotW;
+        var plotH = layout.plotH;
 
         var nd = timeline.net_diff || {};
         var minVal = -1;
@@ -2238,51 +2300,51 @@
         var parts = [];
         // Horizontal grid lines (top, bottom) + 0 baseline
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yTop) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yTop) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yTop) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yTop) + '" />'
         );
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yBottom) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yBottom) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yBottom) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yBottom) + '" />'
         );
         parts.push(
-          '<line class="timeline-zero-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yZero) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yZero) + '" />'
+          '<line class="timeline-zero-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yZero) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yZero) + '" />'
         );
 
         // Y-axis labels
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yTop + 3) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft - 6) + '" y="' + formatCoord(yTop + 3) +
           '" text-anchor="end">' + formatNetDiff(maxVal) + '</text>'
         );
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yZero + 3) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft - 6) + '" y="' + formatCoord(yZero + 3) +
           '" text-anchor="end">0</text>'
         );
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yBottom + 3) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft - 6) + '" y="' + formatCoord(yBottom + 3) +
           '" text-anchor="end">' + formatNetDiff(minVal) + '</text>'
         );
 
         // X-axis labels
         var xLabelY = H - 6;
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft) + '" y="' + fmtSvgCoord(xLabelY) + '" text-anchor="start">0</text>'
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft) + '" y="' + formatCoord(xLabelY) + '" text-anchor="start">0</text>'
         );
         if (totalPts >= 4) {
           var midPt = Math.round(totalPts / 2);
           parts.push(
-            '<text class="timeline-axis-label" x="' + fmtSvgCoord(xForPoint(midPt)) + '" y="' + fmtSvgCoord(xLabelY) +
+            '<text class="timeline-axis-label" x="' + formatCoord(xForPoint(midPt)) + '" y="' + formatCoord(xLabelY) +
             '" text-anchor="middle">Pt ' + midPt + '</text>'
           );
         }
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft + plotW) + '" y="' + fmtSvgCoord(xLabelY) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft + plotW) + '" y="' + formatCoord(xLabelY) +
           '" text-anchor="end">' + totalPts + (totalPts === 1 ? ' pt' : ' pts') + '</text>'
         );
 
         // Set boundary dividers
-        parts.push(renderSetDividersSvg(timeline, xForPoint, padLeft, padTop, plotW, plotH));
+        parts.push(renderSetDividersSvg(timeline, xForPoint, layout));
 
         // Draw visible series (Me, Partner, Opponents, then Our Team on top)
         var drawOrder = [
@@ -2301,9 +2363,9 @@
           if (seriesVals.length === 0) {
             continue;
           }
-          var coords = [fmtSvgCoord(xForPoint(0)) + ',' + fmtSvgCoord(yZero)];
+          var coords = [formatCoord(xForPoint(0)) + ',' + formatCoord(yZero)];
           for (idx = 0; idx < seriesVals.length; idx += 1) {
-            coords.push(fmtSvgCoord(xForPoint(idx + 1)) + ',' + fmtSvgCoord(yForVal(seriesVals[idx])));
+            coords.push(formatCoord(xForPoint(idx + 1)) + ',' + formatCoord(yForVal(seriesVals[idx])));
           }
           var dashAttr = s.dashed ? ' stroke-dasharray="5 3"' : '';
           parts.push(
@@ -2314,8 +2376,8 @@
           var endX = xForPoint(seriesVals.length);
           var endY = yForVal(seriesVals[seriesVals.length - 1]);
           parts.push(
-            '<circle data-series-end="' + s.key + '" cx="' + fmtSvgCoord(endX) +
-            '" cy="' + fmtSvgCoord(endY) + '" r="2.6" fill="' + s.color + '" />'
+            '<circle data-series-end="' + s.key + '" cx="' + formatCoord(endX) +
+            '" cy="' + formatCoord(endY) + '" r="2.6" fill="' + s.color + '" />'
           );
         }
 
@@ -2330,14 +2392,13 @@
       function renderMomentumSvg(timeline) {
         var totalPts = timeline.total_points;
         var momentum = Array.isArray(timeline.momentum) ? timeline.momentum : [];
-        var W = 360;
-        var H = 190;
-        var padLeft = 36;
-        var padRight = 12;
-        var padTop = 22;
-        var padBottom = 24;
-        var plotW = W - padLeft - padRight;
-        var plotH = H - padTop - padBottom;
+        var layout = TIMELINE_LAYOUT;
+        var W = layout.width;
+        var H = layout.height;
+        var padLeft = layout.padLeft;
+        var padTop = layout.padTop;
+        var plotW = layout.plotW;
+        var plotH = layout.plotH;
 
         function xForPoint(ptIdx) {
           return padLeft + (ptIdx / totalPts) * plotW;
@@ -2355,59 +2416,59 @@
         var parts = [];
         // Grid lines (+100, +50, -50, -100) + 0 centerline
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yTop) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yTop) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yTop) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yTop) + '" />'
         );
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yMidPos) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yMidPos) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yMidPos) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yMidPos) + '" />'
         );
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yMidNeg) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yMidNeg) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yMidNeg) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yMidNeg) + '" />'
         );
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yBottom) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yBottom) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yBottom) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yBottom) + '" />'
         );
         parts.push(
-          '<line class="timeline-zero-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yZero) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yZero) + '" />'
+          '<line class="timeline-zero-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yZero) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yZero) + '" />'
         );
 
         // Y-axis labels (+100, 0, -100)
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yTop + 3) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft - 6) + '" y="' + formatCoord(yTop + 3) +
           '" text-anchor="end">+100</text>'
         );
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yZero + 3) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft - 6) + '" y="' + formatCoord(yZero + 3) +
           '" text-anchor="end">0</text>'
         );
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yBottom + 3) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft - 6) + '" y="' + formatCoord(yBottom + 3) +
           '" text-anchor="end">-100</text>'
         );
 
         // X-axis labels
         var xLabelY = H - 6;
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft) + '" y="' + fmtSvgCoord(xLabelY) + '" text-anchor="start">0</text>'
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft) + '" y="' + formatCoord(xLabelY) + '" text-anchor="start">0</text>'
         );
         if (totalPts >= 4) {
           var midPt = Math.round(totalPts / 2);
           parts.push(
-            '<text class="timeline-axis-label" x="' + fmtSvgCoord(xForPoint(midPt)) + '" y="' + fmtSvgCoord(xLabelY) +
+            '<text class="timeline-axis-label" x="' + formatCoord(xForPoint(midPt)) + '" y="' + formatCoord(xLabelY) +
             '" text-anchor="middle">Pt ' + midPt + '</text>'
           );
         }
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft + plotW) + '" y="' + fmtSvgCoord(xLabelY) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft + plotW) + '" y="' + formatCoord(xLabelY) +
           '" text-anchor="end">' + totalPts + (totalPts === 1 ? ' pt' : ' pts') + '</text>'
         );
 
         // Set boundary dividers
-        parts.push(renderSetDividersSvg(timeline, xForPoint, padLeft, padTop, plotW, plotH));
+        parts.push(renderSetDividersSvg(timeline, xForPoint, layout));
 
         // Split EMA wave around 0 centerline into Our Team (>= 0) and Opponents (<= 0) segments
         var posAreaCmds = [];
@@ -2416,11 +2477,11 @@
         var negLineCmds = [];
 
         function pushSegment(isPos, xA, yA, xB, yB) {
-          var sxA = fmtSvgCoord(xA);
-          var syA = fmtSvgCoord(yA);
-          var sxB = fmtSvgCoord(xB);
-          var syB = fmtSvgCoord(yB);
-          var syZ = fmtSvgCoord(yZero);
+          var sxA = formatCoord(xA);
+          var syA = formatCoord(yA);
+          var sxB = formatCoord(xB);
+          var syB = formatCoord(yB);
+          var syZ = formatCoord(yZero);
           var areaD = 'M' + sxA + ' ' + syZ + 'L' + sxA + ' ' + syA + 'L' + sxB + ' ' + syB + 'L' + sxB + ' ' + syZ + 'Z';
           var lineD = 'M' + sxA + ' ' + syA + 'L' + sxB + ' ' + syB;
           if (isPos) {
@@ -2492,8 +2553,8 @@
           var lastVal = momentum[momentum.length - 1];
           var dotColor = lastVal > 0 ? 'var(--win)' : (lastVal < 0 ? 'var(--loss)' : 'var(--muted)');
           parts.push(
-            '<circle data-momentum-end="true" cx="' + fmtSvgCoord(xForPoint(momentum.length)) +
-            '" cy="' + fmtSvgCoord(yForVal(lastVal)) + '" r="2.8" fill="' + dotColor + '" />'
+            '<circle data-momentum-end="true" cx="' + formatCoord(xForPoint(momentum.length)) +
+            '" cy="' + formatCoord(yForVal(lastVal)) + '" r="2.8" fill="' + dotColor + '" />'
           );
         }
 
@@ -2506,19 +2567,11 @@
       }
 
       function formatPct1(val) {
-        if (typeof val !== 'number' || !isFinite(val)) {
-          return '0.0%';
-        }
-        var rounded = Math.round(val * 10) / 10;
-        if (rounded === 0) rounded = 0;
-        return rounded.toFixed(1) + '%';
+        return roundTo1Decimal(val).toFixed(1) + '%';
       }
 
       function formatSignedPct1(val) {
-        if (typeof val !== 'number' || !isFinite(val)) {
-          return '0.0%';
-        }
-        var rounded = Math.round(val * 10) / 10;
+        var rounded = roundTo1Decimal(val);
         if (rounded === 0) {
           return '0.0%';
         }
@@ -2529,14 +2582,13 @@
         var totalPts = timeline.total_points;
         var wpSeries = Array.isArray(timeline.win_probability) ? timeline.win_probability : [];
         var isSetScope = timeline.wp_scope === 'set';
-        var W = 360;
-        var H = 190;
-        var padLeft = 36;
-        var padRight = 12;
-        var padTop = 22;
-        var padBottom = 24;
-        var plotW = W - padLeft - padRight;
-        var plotH = H - padTop - padBottom;
+        var layout = TIMELINE_LAYOUT;
+        var W = layout.width;
+        var H = layout.height;
+        var padLeft = layout.padLeft;
+        var padTop = layout.padTop;
+        var plotW = layout.plotW;
+        var plotH = layout.plotH;
 
         function xForPoint(ptIdx) {
           return padLeft + (ptIdx / totalPts) * plotW;
@@ -2554,69 +2606,69 @@
         var parts = [];
         // Grid lines (100%, 75%, 25%, 0%) + 50% midline
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yTop) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yTop) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yTop) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yTop) + '" />'
         );
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(y75) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(y75) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(y75) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(y75) + '" />'
         );
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(y25) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(y25) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(y25) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(y25) + '" />'
         );
         parts.push(
-          '<line class="timeline-grid-line" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yBottom) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yBottom) + '" />'
+          '<line class="timeline-grid-line" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yBottom) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yBottom) + '" />'
         );
         parts.push(
-          '<line class="timeline-zero-line" data-wp-midline="50" x1="' + fmtSvgCoord(padLeft) + '" y1="' + fmtSvgCoord(yMid) +
-          '" x2="' + fmtSvgCoord(padLeft + plotW) + '" y2="' + fmtSvgCoord(yMid) + '" />'
+          '<line class="timeline-zero-line" data-wp-midline="50" x1="' + formatCoord(padLeft) + '" y1="' + formatCoord(yMid) +
+          '" x2="' + formatCoord(padLeft + plotW) + '" y2="' + formatCoord(yMid) + '" />'
         );
 
         // Y-axis labels (100%, 50%, 0%)
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yTop + 3) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft - 6) + '" y="' + formatCoord(yTop + 3) +
           '" text-anchor="end">100%</text>'
         );
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yMid + 3) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft - 6) + '" y="' + formatCoord(yMid + 3) +
           '" text-anchor="end">50%</text>'
         );
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft - 6) + '" y="' + fmtSvgCoord(yBottom + 3) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft - 6) + '" y="' + formatCoord(yBottom + 3) +
           '" text-anchor="end">0%</text>'
         );
 
         // X-axis labels
         var xLabelY = H - 6;
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft) + '" y="' + fmtSvgCoord(xLabelY) + '" text-anchor="start">0</text>'
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft) + '" y="' + formatCoord(xLabelY) + '" text-anchor="start">0</text>'
         );
         if (totalPts >= 4) {
           var midPt = Math.round(totalPts / 2);
           parts.push(
-            '<text class="timeline-axis-label" x="' + fmtSvgCoord(xForPoint(midPt)) + '" y="' + fmtSvgCoord(xLabelY) +
+            '<text class="timeline-axis-label" x="' + formatCoord(xForPoint(midPt)) + '" y="' + formatCoord(xLabelY) +
             '" text-anchor="middle">Pt ' + midPt + '</text>'
           );
         }
         parts.push(
-          '<text class="timeline-axis-label" x="' + fmtSvgCoord(padLeft + plotW) + '" y="' + fmtSvgCoord(xLabelY) +
+          '<text class="timeline-axis-label" x="' + formatCoord(padLeft + plotW) + '" y="' + formatCoord(xLabelY) +
           '" text-anchor="end">' + totalPts + (totalPts === 1 ? ' pt' : ' pts') + '</text>'
         );
 
         // Set boundary dividers
-        parts.push(renderSetDividersSvg(timeline, xForPoint, padLeft, padTop, plotW, plotH));
+        parts.push(renderSetDividersSvg(timeline, xForPoint, layout));
 
         var posAreaCmds = [];
         var negAreaCmds = [];
 
         function pushWpArea(isPos, xA, yA, xB, yB) {
-          var sxA = fmtSvgCoord(xA);
-          var syA = fmtSvgCoord(yA);
-          var sxB = fmtSvgCoord(xB);
-          var syB = fmtSvgCoord(yB);
-          var syM = fmtSvgCoord(yMid);
+          var sxA = formatCoord(xA);
+          var syA = formatCoord(yA);
+          var sxB = formatCoord(xB);
+          var syB = formatCoord(yB);
+          var syM = formatCoord(yMid);
           var areaD = 'M' + sxA + ' ' + syM + 'L' + sxA + ' ' + syA + 'L' + sxB + ' ' + syB + 'L' + sxB + ' ' + syM + 'Z';
           if (isPos) {
             posAreaCmds.push(areaD);
@@ -2629,13 +2681,13 @@
           var prevX = xForPoint(startPtIdx - 1);
           var prevV = 50;
           var prevY = yMid;
-          var coords = [fmtSvgCoord(prevX) + ',' + fmtSvgCoord(prevY)];
+          var coords = [formatCoord(prevX) + ',' + formatCoord(prevY)];
           var p;
           for (p = startPtIdx; p <= endPtIdx && p <= wpSeries.length; p += 1) {
             var curX = xForPoint(p);
             var curV = wpSeries[p - 1];
             var curY = yForVal(curV);
-            coords.push(fmtSvgCoord(curX) + ',' + fmtSvgCoord(curY));
+            coords.push(formatCoord(curX) + ',' + formatCoord(curY));
 
             var prevDiff = prevV - 50;
             var curDiff = curV - 50;
@@ -2706,8 +2758,8 @@
           );
           var endColor = seg.endVal > 50 ? 'var(--win)' : (seg.endVal < 50 ? 'var(--loss)' : 'var(--accent)');
           parts.push(
-            '<circle data-wp-end="' + escapeHtml(seg.curveKey) + '" cx="' + fmtSvgCoord(seg.endX) +
-            '" cy="' + fmtSvgCoord(seg.endY) + '" r="2.8" fill="' + endColor + '" />'
+            '<circle data-wp-end="' + escapeHtml(seg.curveKey) + '" cx="' + formatCoord(seg.endX) +
+            '" cy="' + formatCoord(seg.endY) + '" r="2.8" fill="' + endColor + '" />'
           );
         }
 
@@ -2739,31 +2791,30 @@
         var maxAbs = 1;
         var i;
         for (i = 0; i < rows.length; i += 1) {
-          var a = Math.abs(rows[i].val || 0);
-          if (a > maxAbs) maxAbs = a;
+          var roundedAbs = Math.abs(roundTo1Decimal(rows[i].val));
+          if (roundedAbs > maxAbs) maxAbs = roundedAbs;
         }
 
         var rowsHtml = rows.map(function (r) {
-          var val = typeof r.val === 'number' && isFinite(r.val) ? r.val : 0;
-          var pctWidth = Math.min(50, (Math.abs(val) / maxAbs) * 50);
+          var roundedVal = roundTo1Decimal(r.val);
+          var pctWidth = roundedVal !== 0 ? Math.min(50, (Math.abs(roundedVal) / maxAbs) * 50) : 0;
           var barHtml = '';
-          if (pctWidth > 0.2) {
-            if (val > 0) {
+          if (roundedVal !== 0 && pctWidth > 0.2) {
+            if (roundedVal > 0) {
               barHtml = '<span class="clutch-bar-fill is-pos" style="left:50%;width:' +
-                fmtSvgCoord(pctWidth) + '%"></span>';
+                formatCoord(pctWidth) + '%"></span>';
             } else {
               barHtml = '<span class="clutch-bar-fill is-neg" style="left:' +
-                fmtSvgCoord(50 - pctWidth) + '%;width:' + fmtSvgCoord(pctWidth) + '%"></span>';
+                formatCoord(50 - pctWidth) + '%;width:' + formatCoord(pctWidth) + '%"></span>';
             }
           }
-          var roundedVal = Math.round(val * 10) / 10;
-          var valCls = roundedVal > 0 ? 'net-pos' : (roundedVal < 0 ? 'net-neg' : 'net-zero');
+          var valCls = netDiffClass(roundedVal);
           return (
             '<div class="clutch-impact-row' + (r.isTeam ? ' is-team' : '') +
               '" data-clutch-impact="' + r.key + '">' +
               '<span class="clutch-impact-label">' + escapeHtml(r.label) + '</span>' +
               '<span class="clutch-bar-track"><span class="clutch-bar-zero"></span>' + barHtml + '</span>' +
-              '<span class="clutch-impact-val ' + valCls + '">' + formatSignedPct1(val) + '</span>' +
+              '<span class="clutch-impact-val ' + valCls + '">' + formatSignedPct1(roundedVal) + '</span>' +
             '</div>'
           );
         }).join('');
@@ -2902,9 +2953,8 @@
         if (val === null || val === undefined || !isFinite(Number(val))) {
           return '--';
         }
-        var n = Number(val);
-        var fixed = n.toFixed(1);
-        return (n > 0 ? '+' : '') + fixed + ' pp';
+        var rounded = roundTo1Decimal(val);
+        return (rounded > 0 ? '+' : '') + rounded.toFixed(1) + ' pp';
       }
 
       function formatRatioPct(num, den, pct) {
@@ -2938,8 +2988,8 @@
               w = W - x;
             }
             rects.push(
-              '<rect data-split-segment="' + seg.key + '" x="' + fmtSvgCoord(x) + '" y="0" width="' +
-              fmtSvgCoord(w) + '" height="' + H + '" fill="' + seg.color + '" />'
+              '<rect data-split-segment="' + seg.key + '" x="' + formatCoord(x) + '" y="0" width="' +
+              formatCoord(w) + '" height="' + H + '" fill="' + seg.color + '" />'
             );
             x += w;
           }
@@ -2985,8 +3035,8 @@
         if (wl.team_decisive > 0) {
           workloadBarHtml =
             '<div class="workload-bar">' +
-              '<div class="workload-bar-me" style="width:' + fmtSvgCoord(wl.me_share_pct) + '%"></div>' +
-              '<div class="workload-bar-partner" style="width:' + fmtSvgCoord(wl.partner_share_pct) + '%"></div>' +
+              '<div class="workload-bar-me" style="width:' + formatCoord(wl.me_share_pct) + '%"></div>' +
+              '<div class="workload-bar-partner" style="width:' + formatCoord(wl.partner_share_pct) + '%"></div>' +
             '</div>';
         }
 
@@ -3066,7 +3116,7 @@
             '<div class="coaching-section">' +
               '<div class="coaching-subhead">' +
                 '<span class="coaching-subtitle">Mental Reset</span>' +
-                '<span class="coaching-note">Within-Set recovery</span>' +
+                '<span class="coaching-note">Within-Set bounce-back</span>' +
               '</div>' +
               '<table class="coaching-table">' +
                 '<thead><tr><th>Scope</th><th>Bounce-Back Rate</th><th>Back-to-Back Unforced Errors</th></tr></thead>' +
@@ -3090,7 +3140,7 @@
             if (count <= 0) {
               continue;
             }
-            var isWinOutcome = i <= 2;
+            var isWinOutcome = i <= OUR_TEAM_OUTCOME_MAX;
             var cls = isWinOutcome ? 'outcome-chip outcome-chip-win' : 'outcome-chip outcome-chip-loss';
             var label = OUTCOME_LABELS[i] || 'Point';
             chips.push('<span class="' + cls + '">' + escapeHtml(label) + ': ' + count + '</span>');
@@ -3135,7 +3185,7 @@
           return '';
         }
 
-        var isAdvantage = clutch.deuce_rule === 1;
+        var isAdvantage = clutch.deuce_rule === DEUCE_RULE.ADVANTAGE;
         var deuceTitle = isAdvantage ? 'Advantage Deuce Record' : 'Golden Point Record';
         var deuceBucket = isAdvantage ? clutch.advantage_deuce : clutch.golden_point;
         var deuceEmpty = isAdvantage ? 'No Advantage deuce Points played.' : 'No Golden Points played.';
@@ -3167,8 +3217,8 @@
           return '<td class="' + netDiffClass(val) + '">' + formatNetDiff(val) + '</td>';
         }
 
-        var cnd = clutch.clutch_net_diff;
-        var nnd = clutch.neutral_net_diff;
+        var clutchNet = clutch.clutch_net_diff;
+        var neutralNet = clutch.neutral_net_diff;
         var emptyAttr = hasClutch ? '' : ' data-clutch-empty="true"';
 
         return (
@@ -3208,10 +3258,10 @@
               '<table class="coaching-table">' +
                 '<thead><tr><th>Player</th><th>Clutch Point Net Differential</th><th>Neutral Net Differential</th></tr></thead>' +
                 '<tbody>' +
-                  '<tr class="coaching-row"><td>Me</td>' + renderNetCell(cnd.me, hasClutch) + renderNetCell(nnd.me, hasNeutral) + '</tr>' +
-                  '<tr class="coaching-row"><td>Partner</td>' + renderNetCell(cnd.partner, hasClutch) + renderNetCell(nnd.partner, hasNeutral) + '</tr>' +
-                  '<tr class="coaching-row"><td>Opponents</td>' + renderNetCell(cnd.opponents, hasClutch) + renderNetCell(nnd.opponents, hasNeutral) + '</tr>' +
-                  '<tr class="coaching-row team-row"><td>Our Team</td>' + renderNetCell(cnd.team, hasClutch) + renderNetCell(nnd.team, hasNeutral) + '</tr>' +
+                  '<tr class="coaching-row"><td>Me</td>' + renderNetCell(clutchNet.me, hasClutch) + renderNetCell(neutralNet.me, hasNeutral) + '</tr>' +
+                  '<tr class="coaching-row"><td>Partner</td>' + renderNetCell(clutchNet.partner, hasClutch) + renderNetCell(neutralNet.partner, hasNeutral) + '</tr>' +
+                  '<tr class="coaching-row"><td>Opponents</td>' + renderNetCell(clutchNet.opponents, hasClutch) + renderNetCell(neutralNet.opponents, hasNeutral) + '</tr>' +
+                  '<tr class="coaching-row team-row"><td>Our Team</td>' + renderNetCell(clutchNet.team, hasClutch) + renderNetCell(neutralNet.team, hasNeutral) + '</tr>' +
                 '</tbody>' +
               '</table>' +
             '</div>' +
@@ -3301,7 +3351,7 @@
           );
         }).join('');
 
-        var durationText = formatMatchDuration(match.start_timestamp, match.end_timestamp);
+        var durationText = formatDurationSeconds(resolveMatchDurationSeconds(match, detail));
         var durationHtml = durationText
           ? '<span class="match-duration">Duration: ' + escapeHtml(durationText) + '</span>'
           : '';
@@ -3338,14 +3388,6 @@
               progressionHtml +
             '</div>' +
           '</details>';
-      }
-
-      function formatCoord(n) {
-        var num = Number(n);
-        if (!isFinite(num)) {
-          return '0.0';
-        }
-        return num.toFixed(1);
       }
 
       function formatShortDate(ts, fallbackIndex) {
@@ -3408,13 +3450,13 @@
           var strokeWidth = '2';
           var statusDesc = STATUS_LABELS[p.status] || 'Incomplete';
 
-          if (p.status === 0 && p.result === 'win') {
+          if (p.status === MATCH_STATUS.COMPLETED && p.result === 'win') {
             outcomeType = 'win';
             fillAttr = 'var(--win)';
             strokeAttr = 'var(--surface)';
             strokeWidth = '1.5';
             statusDesc = 'Completed Win';
-          } else if (p.status === 0 && p.result === 'loss') {
+          } else if (p.status === MATCH_STATUS.COMPLETED && p.result === 'loss') {
             outcomeType = 'loss';
             fillAttr = 'var(--loss)';
             strokeAttr = 'var(--surface)';
